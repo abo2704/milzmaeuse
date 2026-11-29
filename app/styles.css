@@ -104,6 +104,8 @@ button.stat{cursor:pointer;width:100%}
 .done .check{background:var(--green);border-color:var(--green)}
 .done .check svg{opacity:1;transform:scale(1)}
 .t{flex:1;min-width:0}
+.plan-t{text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
+.plan-t b{white-space:normal;line-height:1.25}
 .t b{display:block;font-size:15px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t small{font-size:12px;color:var(--muted);font-weight:600;display:block}
 .t.wrap b{white-space:normal}
