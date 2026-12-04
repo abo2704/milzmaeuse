@@ -13,7 +13,7 @@ import {
   fmtClock, monthLabel, weekStart, daysAgo, relDay, pick,
 } from './util.js';
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.7.1';
 let D = load();
 save(); // Startdaten bzw. nachgezogene Übungen sofort sichern
 let tab = 'train';
@@ -264,20 +264,45 @@ function homeHTML() {
 }
 
 function heatmapHTML() {
+  // Eine Zeile pro Woche (aktuelle oben), Spalten Mo–So, rechts Kraft/Hybrid-Einheiten gegen das Wochenziel
   const days = {};
-  for (const w of D.workouts) (days[dayKey(w.start)] ||= new Set()).add(kindOf(w));
-  const start = weekStart(Date.now()); start.setDate(start.getDate() - 15 * 7);
+  for (const w of D.workouts) (days[dayKey(w.start)] ||= []).push(w);
+  const goal = D.settings.weeklyGoal || 2;
   const today = dayKey(Date.now());
-  let cells = '';
-  const d = new Date(start);
-  for (let i = 0; i < 16 * 7; i++) {
-    const k = dayKey(d);
-    const ks = [...(days[k] || [])];
-    const style = ks.length === 1 ? `background:var(--k-${ks[0]})` : ks.length > 1 ? `background:linear-gradient(135deg,var(--k-${ks[0]}) 50%,var(--k-${ks[1]}) 50%)` : '';
-    cells += `<i class="${k > today ? 'fut' : ''}${k === today ? ' today' : ''}" style="${style}" title="${k}"></i>`;
-    d.setDate(d.getDate() + 1);
+  const DOW = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  let rows = '', lastMonth = null;
+  for (let wi = 0; wi < 16; wi++) {
+    const ws = weekStart(Date.now()); ws.setDate(ws.getDate() - wi * 7);
+    const cur = wi === 0;
+    // Monatsüberschrift, sobald eine Woche (gemessen am Donnerstag) in einen neuen Monat fällt
+    const thu = new Date(ws); thu.setDate(thu.getDate() + 3);
+    const mk = thu.getFullYear() * 12 + thu.getMonth();
+    if (mk !== lastMonth) {
+      rows += `<div class="hw-month">${thu.toLocaleDateString('de-DE', { month: 'long', ...(thu.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })}</div>`;
+      lastMonth = mk;
+    }
+    let cells = '', n = 0;
+    const d = new Date(ws);
+    for (let i = 0; i < 7; i++) {
+      const k = dayKey(d), list = days[k] || [];
+      const ks = [...new Set(list.map(kindOf))];
+      n += list.filter(w => !['lauf', 'reha'].includes(kindOf(w))).length;
+      const style = ks.length === 1 ? `background:var(--k-${ks[0]})` : ks.length > 1 ? `background:linear-gradient(135deg,var(--k-${ks[0]}) 50%,var(--k-${ks[1]}) 50%)` : '';
+      const label = `${d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })}${ks.length ? ': ' + ks.map(x => KINDS[x].label).join(', ') : ''}`;
+      const cls = `${k > today ? 'fut' : ''}${k === today ? ' today' : ''}${ks.length ? ' on' : ''}`;
+      cells += list.length
+        ? `<button class="hw-c ${cls}" style="${style}" data-act="wo-open" data-id="${list[0].id}" aria-label="${esc(label)}" title="${esc(label)}"></button>`
+        : `<i class="hw-c ${cls}" title="${esc(label)}"></i>`;
+      d.setDate(d.getDate() + 1);
+    }
+    const ok = n >= goal;
+    rows += `<div class="hw-row${cur ? ' cur' : ''}">
+      <span class="hw-lab">${cur ? 'Diese Woche' : wi === 1 ? 'Letzte Woche' : fmtShort(ws)}</span>${cells}
+      <span class="hw-n${ok ? ' ok' : ''}">${n ? `${n}/${goal}${ok ? ' ✓' : ''}` : (cur ? `0/${goal}` : '–')}</span></div>`;
   }
-  return `<div class="card heat-wrap"><div class="heat">${cells}</div>${legendHTML()}</div>`;
+  return `<div class="card heat-wrap"><div class="hw">
+    <div class="hw-row hw-head"><span class="hw-lab"></span>${DOW.map(x => `<span>${x}</span>`).join('')}<span class="hw-n">Ziel</span></div>
+    ${rows}</div>${legendHTML()}</div>`;
 }
 const legendHTML = () => `<div class="legend">${Object.entries(KINDS).map(([k, v]) => `<span><i class="kdot k-${k}"></i>${v.label}</span>`).join('')}</div>`;
 
