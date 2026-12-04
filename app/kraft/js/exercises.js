@@ -29,6 +29,7 @@ export const KINDS = {
   kraft: { label: 'Kraft', icon: '🏋️' },
   hybrid: { label: 'Hybrid', icon: '⚡' },
   lauf: { label: 'Lauf', icon: '🏃' },
+  reha: { label: 'Reha', icon: '🦶' }, // zählt nicht fürs Wochenziel
 };
 
 const E = (id, name, group, equip, fields, extra = {}) => ({ id, name, group, equip, fields, perSide: false, note: '', rest: null, seed: true, aliases: [], ...extra });
@@ -150,6 +151,12 @@ export const SEED_EXERCISES = [
   E('short-foot', 'Kurzer Fuß (Short Foot)', 'Fuß & Reha', 'kg', ['t'], { perSide: true }),
   E('pogo', 'Pogo Jumps (Fußgelenks-Hüpfer)', 'Fuß & Reha', 'kg', ['r']),
   E('exz-waden', 'Exzentrisches Wadenheben', 'Fuß & Reha', 'kg', ['w', 'r'], { perSide: true }),
+  // Sprunggelenk-Block (Physio/Neuroathletik)
+  E('fuss-kreisen', 'Fußgelenkskreisen (Achter)', 'Fuß & Reha', 'kg', [], { perSide: true, note: 'Zum Aufwärmen – nur abhaken' }),
+  E('sprung-1', 'Sprung einbeinig', 'Fuß & Reha', 'kg', ['r'], { perSide: true, note: 'Nur schmerzfrei – leise landen' }),
+  E('ausfall-rot', 'Ausfallschritt mit Zug nach innen + Rotation', 'Fuß & Reha', 'kg', ['w', 'r'], { perSide: true, note: 'Knie zieht nach innen, Oberkörper dreht zum Standbein' }),
+  E('waden-hund', 'Wadendehnung einbeinig (herabschauender Hund)', 'Fuß & Reha', 'kg', ['t'], { perSide: true }),
+  E('einbein-blick', 'Einbeinstand mit Kopfbewegung', 'Fuß & Reha', 'kg', ['t'], { perSide: true, note: 'Blick bleibt auf einem Punkt – Kopf diagonal oben, waagerecht, diagonal unten bewegen' }),
   E('knie-wand', 'Sprunggelenk-Mobilisation (Knie zur Wand)', 'Fuß & Reha', 'kg', [], { perSide: true }),
   E('hammer', 'Hammer Curls', 'Arme & Schultern', 'kh', WR),
   E('bank-dips', 'Trizeps-Dips an der Bank', 'Arme & Schultern', 'kg', ['r']),
@@ -169,8 +176,10 @@ export const SEED_EXERCISES = [
 // alts = schnell wählbare Alternativen; multi = mehrere davon gleichzeitig (direkt hintereinander als Zirkel)
 const CARDIO = ['rudergeraet', 'assault-bike', 'laufen'];
 const I = (slot, studio, home, sets = 3, link = false, extra = {}) => ({ slot, studio, home, sets, link, ...extra });
+// Fuß-Platz in Routinen: 1–3 Übungen aus dem Sprunggelenk-Block kombinierbar
+export const FOOT_SLOT = I('Fuß & Reha', 'einbein-blick', 'einbein-blick', 1, false, { alts: ['sprung-1', 'ausfall-rot', 'waden-hund', 'short-foot'], multi: true });
 export const SEED_TEMPLATES = [
-  { id: 'tpl-gk', name: 'Ganzkörper', kind: 'kraft', items: [
+  { id: 'tpl-gk', v: 2, name: 'Ganzkörper', kind: 'kraft', items: [
     I('Kniedominant', 'kniebeuge', 'bulgarian'),
     I('Hüftdominant', 'kb-deadlift', 'sl-rdl'),
     I('Ziehen vertikal', 'klimmzuege-eng', 'klimmzuege-eng', 3, true),
@@ -178,9 +187,9 @@ export const SEED_TEMPLATES = [
     I('Drücken horizontal', 'schraeg-kh', 'liegestuetze', 3, true),
     I('Ziehen horizontal', 'rudern-seil', 'rudern-band'),
     I('Core', 'kaefer', 'kaefer', 3),
-    I('Fuß & Reha', 'fuss-reha', 'fuss-reha', 1),
+    FOOT_SLOT,
   ] },
-  { id: 'tpl-gk-kern', v: 3, name: 'Ganzkörper Kern', kind: 'kraft', items: [
+  { id: 'tpl-gk-kern', v: 4, name: 'Ganzkörper Kern', kind: 'kraft', items: [
     I('Hüftdominant', 'trapbar', 'sl-rdl'),
     I('Drücken horizontal', 'schraeg-kh', 'liegestuetze', 3, true),
     I('Ziehen vertikal', 'klimmzuege-eng', 'klimmzuege-eng'),
@@ -189,7 +198,14 @@ export const SEED_TEMPLATES = [
     I('Finisher: Halo', 'kb-halo', 'kb-halo', 1, true),
     I('Finisher: Überzug', 'kb-pullover', 'kb-pullover', 1, true),
     I('Finisher: Curls', 'kb-curl', 'kb-curl', 1),
-    I('Fuß & Reha', 'fuss-reha', 'fuss-reha', 1),
+    FOOT_SLOT,
+  ] },
+  // Sprunggelenk-Block: Abhakliste, Timer optional (timerOffer = Vorschlag beim Antippen von „Timer“)
+  { id: 'tpl-sprung', v: 1, name: 'Sprunggelenk-Block', kind: 'reha', note: 'Achterkreisen zum Aufwärmen, dann der Reihe nach, je Seite. Abhaken reicht – Zahlen sind optional.',
+    timerOffer: { rounds: [60], change: 10, rest: 0, prep: 10 }, items: [
+    I('Aufwärmen', 'fuss-kreisen', 'fuss-kreisen', 1), I('Sprung', 'sprung-1', 'sprung-1', 1),
+    I('Ausfallschritt', 'ausfall-rot', 'ausfall-rot', 1), I('Dehnung', 'waden-hund', 'waden-hund', 1),
+    I('Fußgewölbe', 'short-foot', 'short-foot', 1), I('Gleichgewicht', 'einbein-blick', 'einbein-blick', 1),
   ] },
   // Deadly Dozen: Intervall-Timer statt Pausen-Timer. Jede Station = ein Platz, jede Runde = ein Satz.
   { id: 'tpl-dd', v: 2, name: 'Deadly Dozen HIIT', kind: 'hybrid', note: 'Timer starten und durchziehen – Wiederholungen kannst du danach nachtragen.',
@@ -229,6 +245,9 @@ const MUSCLE_OVERRIDES = {
   'liegestuetze': M(['brust'], ['trizeps', 'schultern', 'bauch']),
   'liegestuetz-griff': M(['brust'], ['trizeps', 'schultern', 'bauch']),
   'curls-kh': M(['bizeps'], ['unterarme']),
+  'fuss-kreisen': M(['fuss']), 'sprung-1': M(['waden', 'fuss'], ['quadrizeps', 'gesaess']),
+  'ausfall-rot': M(['gesaess', 'quadrizeps'], ['fuss', 'seitbauch']), 'waden-hund': M(['waden'], ['fuss']),
+  'einbein-blick': M(['fuss'], ['waden', 'gesaess']),
   'seitheben': M(['schultern']),
   'face-pulls': M(['schultern', 'ruecken_oben']),
   'trizeps-kabel': M(['trizeps']),

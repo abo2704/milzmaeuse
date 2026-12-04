@@ -120,7 +120,7 @@ export function weekMuscleSets(workouts, exById, now = Date.now()) {
 
 // Krafteinheiten pro Woche (Ø der letzten 4 Wochen)
 export function strengthPerWeek(workouts, now = Date.now()) {
-  const n = workouts.filter(w => w.start >= now - 28 * DAY && (w.kind || 'kraft') !== 'lauf').length;
+  const n = workouts.filter(w => w.start >= now - 28 * DAY && !['lauf', 'reha'].includes(w.kind || 'kraft')).length;
   return n / 4;
 }
 
@@ -150,7 +150,7 @@ export const recentRun = (workouts, now = Date.now()) => workouts.filter(w => (w
 
 // ---------- Fuß-Status: Tausch bei Beschwerden ----------
 export const FOOT_SWAP = {
-  pogo: 'einbeinstand', 'box-jumps': 'step-ups', 'broad-jumps': 'mountain-climbers', burpees: 'mountain-climbers',
+  pogo: 'einbeinstand', 'sprung-1': 'waden-1', 'box-jumps': 'step-ups', 'broad-jumps': 'mountain-climbers', burpees: 'mountain-climbers',
   seilspringen: 'assault-bike', laufen: 'assault-bike', 'ausfall-atw': 'split-squat', 'sandbag-lunges': 'split-squat',
   'wall-balls': 'goblet', 'ausfall-lh': 'split-squat', 'ausfall-kh': 'split-squat', 'reverse-lunge': 'split-squat',
 };

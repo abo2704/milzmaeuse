@@ -13,7 +13,7 @@ import {
   fmtClock, monthLabel, weekStart, daysAgo, relDay, pick,
 } from './util.js';
 
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.7.0';
 let D = load();
 save(); // Startdaten bzw. nachgezogene Übungen sofort sichern
 let tab = 'train';
@@ -23,6 +23,7 @@ let progRange = 'm3';
 let pendingFoot = null; // Fuß-Status aus dem Start-Dialog
 
 // ---------- Texte ----------
+const REHA_CHEERS = ['Gut für den Fuß. Dein nächster Lauf sagt danke.', 'Kleine Übungen, stabiles Fundament.', 'Abgehakt. Das Sprunggelenk lernt mit.', 'Stabil bleiben ist auch Training.'];
 const CHEERS = [
   'Stark. Das Eisen hat Respekt vor dir.', 'Gespeichert. Die Muskeln wachsen jetzt weiter.',
   'Sauber abgeliefert – genau so geht das.', 'Erledigt. Die Couch hast du dir verdient.',
@@ -186,8 +187,10 @@ function renderView() {
 function weekStats() {
   const now = Date.now();
   const wk = weekStart(now).getTime();
-  const thisWeek = D.workouts.filter(w => w.start >= wk);
-  const weeks = new Set(D.workouts.map(w => weekStart(w.start).getTime()));
+  const counted = D.workouts.filter(w => kindOf(w) !== 'reha'); // Reha zählt nicht fürs Wochenziel
+  const weekAll = D.workouts.filter(w => w.start >= wk);
+  const thisWeek = weekAll.filter(w => kindOf(w) !== 'reha');
+  const weeks = new Set(counted.map(w => weekStart(w.start).getTime()));
   for (const e of D.estimates) if (e.count >= 4) { // geschätzte Monate: jede Woche zählt
     const [y, m] = e.month.split('-').map(Number);
     const d = new Date(y, m - 1, 1);
@@ -195,20 +198,21 @@ function weekStats() {
   }
   let cur = weekStart(now); if (!weeks.has(cur.getTime())) cur.setDate(cur.getDate() - 7);
   let streak = 0; while (weeks.has(cur.getTime())) { streak++; cur.setDate(cur.getDate() - 7); }
-  const total = D.workouts.filter(w => kindOf(w) !== 'lauf').length + D.estimates.reduce((a, e) => a + e.count, 0);
-  return { thisWeek, streak, total };
+  const total = D.workouts.filter(w => !['lauf', 'reha'].includes(kindOf(w))).length + D.estimates.reduce((a, e) => a + e.count, 0);
+  return { thisWeek, weekAll, streak, total };
 }
 
 // ---------- Start ----------
 function homeHTML() {
   const h = new Date().getHours();
   const hello = h < 11 ? 'Guten Morgen' : h < 18 ? 'Hallo' : 'Guten Abend';
-  const { thisWeek, streak, total } = weekStats();
+  const { thisWeek, weekAll, streak, total } = weekStats();
   const recs = computeRecords(D.workouts).slice(-4).reverse();
   const backupDue = D.workouts.length >= 5 && (!D.lastBackup || daysAgo(D.lastBackup) > 30);
   const lastByTpl = {};
   for (const w of D.workouts) if (w.templateId) lastByTpl[w.templateId] = w.start;
-  const kindsWeek = Object.keys(KINDS).map(k => [k, thisWeek.filter(w => kindOf(w) === k).length]).filter(x => x[1]);
+  const kindsWeek = Object.keys(KINDS).map(k => [k, weekAll.filter(w => kindOf(w) === k).length]).filter(x => x[1]);
+  const rehaTpls = D.templates.filter(t => t.kind === 'reha');
 
   return `
   <header class="top">
@@ -223,9 +227,20 @@ function homeHTML() {
   </div>
   <button class="btn hero" data-act="start-empty"><span>Training starten</span><small>frei beginnen, Übungen unterwegs hinzufügen</small></button>
   ${backupDue ? `<button class="banner" data-act="tab" data-tab="more">Zeit für ein Backup – deine Daten liegen nur auf diesem Handy.</button>` : ''}
+  ${rehaTpls.map(t => `
+    <div class="card tpl quick-reha">
+      <button class="tpl-main" data-act="tpl-start" data-id="${t.id}">
+        <strong>🦶 ${esc(t.name)}</strong>
+        <span class="muted small">${t.items.length} Übungen · ca. ${Math.max(5, Math.round(t.items.length * 1.4))} Min. · ${lastByTpl[t.id] ? 'zuletzt ' + relDay(lastByTpl[t.id]) : 'noch nie gemacht'}</span>
+      </button>
+      <div class="tpl-actions">
+        <button class="btn primary small" data-act="tpl-start" data-id="${t.id}">Start</button>
+        <button class="icon-btn" data-act="tpl-edit" data-id="${t.id}" aria-label="Block bearbeiten">${ICON.dots}</button>
+      </div>
+    </div>`).join('')}
   <section>
     <div class="sec-head"><h2>Routinen</h2><button class="link" data-act="tpl-new">+ Neue Routine</button></div>
-    ${D.templates.length ? D.templates.map(t => `
+    ${D.templates.some(t => t.kind !== 'reha') ? D.templates.filter(t => t.kind !== 'reha').map(t => `
       <div class="card tpl">
         <button class="tpl-main" data-act="tpl-start" data-id="${t.id}">
           <strong><i class="kdot k-${t.kind || 'kraft'}"></i>${esc(t.name)}</strong>
@@ -425,8 +440,8 @@ function workoutHTML() {
           : `<input type="date" data-bind="wo-date" value="${dayKey(A.start)}" aria-label="Datum">
              <label class="dur"><input type="number" inputmode="numeric" min="1" data-bind="wo-dur" value="${A.durationMin ?? 60}" aria-label="Dauer in Minuten"> Min.</label>`}
         <button class="meta-chip" data-act="wo-kind"><i class="kdot k-${A.kind}"></i>${KINDS[A.kind].label}</button>
-        <button class="meta-chip" data-act="wo-loc">${LOC[A.location] || 'Studio'}</button>
-        ${live && !A.timer && !A.timerPlan ? '<button class="meta-chip" data-act="tm-config">⏱ Timer</button>' : ''}
+        ${A.kind === 'reha' ? '' : `<button class="meta-chip" data-act="wo-loc">${LOC[A.location] || 'Studio'}</button>`}
+        ${live && !A.timer && !A.timerPlan ? `<button class="meta-chip" data-act="tm-config">⏱ ${A.timerOffer ? 'Mit Timer' : 'Timer'}</button>` : ''}
       </div>
     </div>
     <button class="btn primary" data-act="finish">${live ? 'Fertig' : 'Speichern'}</button>
@@ -447,7 +462,9 @@ function workoutHTML() {
     } else { body += entryHTML(es[i], i); i++; }
   }
   if (!es.length) body = `<div class="empty"><div class="empty-ico">🏋️</div><p>Noch keine Übung drin.<br>Füg die erste hinzu.</p></div>`;
+  const block = A.kind !== 'reha' && D.templates.find(t => t.kind === 'reha');
   return head + body + `<button class="btn add-ex wide" data-act="add-ex">+ Übung hinzufügen</button>
+    ${block ? `<button class="btn ghost wide" data-act="add-block" data-id="${block.id}">+ ${esc(block.name)}</button>` : ''}
     <button class="btn ghost danger wide" data-act="discard">${A.editOf ? 'Änderungen verwerfen' : 'Training verwerfen'}</button>`;
 }
 
@@ -533,11 +550,11 @@ function entriesFromTemplate(t, loc) {
   return out;
 }
 
-function startWorkout({ name = 'Training', entries = [], templateId = null, mode = 'live', kind = 'kraft', location, note = '', timerPlan = null } = {}) {
+function startWorkout({ name = 'Training', entries = [], templateId = null, mode = 'live', kind = 'kraft', location, note = '', timerPlan = null, timerOffer = null } = {}) {
   if (D.active) { toast('Es läuft schon ein Training.'); tab = 'train'; render(); return; }
   const start = mode === 'live' ? Date.now() : (() => { const d = new Date(); d.setHours(18, 0, 0, 0); return d.getTime(); })();
   location ||= D.settings.location || 'studio';
-  D.active = { id: uid(), name, start, mode, templateId, editOf: null, durationMin: 60, kind, location, note, entries, timerPlan: timerPlan ? structuredClone(timerPlan) : null, timer: null, foot: mode === 'live' ? pendingFoot : null };
+  D.active = { id: uid(), name, start, mode, templateId, editOf: null, durationMin: 60, kind, location, note, entries, timerPlan: timerPlan ? structuredClone(timerPlan) : null, timerOffer, timer: null, foot: mode === 'live' ? pendingFoot : null };
   pendingFoot = null;
   D.settings.location = location;
   save();
@@ -561,13 +578,15 @@ function cleanSet(s, fields) {
   return o;
 }
 const hasValue = (s, fields) => !fields.length ? !!s.done : fields.some(f => s[f] != null);
+// Fuß/Reha und Mobilität: Abhaken ohne Zahlen reicht
+const tickOnly = exId => ['Fuß & Reha', 'Mobilität'].includes(exById(exId).group);
 
 function saveActive(includeUndone) {
   const A = D.active;
   const keep = s => s.done || includeUndone;
   const entries = A.entries.map(en => {
     const f = sortFields(en.fields);
-    return { exId: en.exId, fields: f, note: en.note || '', group: en.group || null, slot: en.slot || '', sets: en.sets.filter(s => keep(s) && hasValue(s, f)).map(s => cleanSet(s, f)) };
+    return { exId: en.exId, fields: f, note: en.note || '', group: en.group || null, slot: en.slot || '', sets: en.sets.filter(s => keep(s) && (hasValue(s, f) || (s.done && tickOnly(en.exId)))).map(s => cleanSet(s, f)) };
   }).filter(en => en.sets.length);
   // Supersatz-Gruppen mit nur noch einer Übung auflösen
   for (const en of entries) if (en.group && entries.filter(x => x.group === en.group).length < 2) en.group = null;
@@ -921,7 +940,7 @@ function openSummary(w) {
     full: true,
     html: () => `<div class="page summary">
       <div class="big-emoji">${recs.length ? '🏆' : '✓'}</div>
-      <h1>${esc(pick(CHEERS))}</h1>
+      <h1>${esc(pick(w.kind === 'reha' ? REHA_CHEERS : CHEERS))}</h1>
       <p class="muted">${esc(w.name)} · ${fmtDate(w.start)}</p>
       <div class="tiles">
         <div class="tile"><strong>${st.mins}</strong><span>Minuten</span></div>
@@ -1013,7 +1032,7 @@ function progressHTML() {
       <div class="tile"><strong>${fmtNum(sm.perWeek, 1)}</strong><span>pro Woche</span></div>
       <div class="tile"><strong>${idx.points.length ? (idx.points.at(-1).y >= 0 ? '+' : '−') + Math.round(Math.abs(idx.points.at(-1).y)) + ' %' : '–'}</strong><span>Kraft-Entwicklung</span></div>
     </div>
-    ${viz('Konstanz', `${bk.monthly ? 'Einheiten pro Monat' : 'Einheiten pro Woche'} · Wochenziel ${goal}× Kraft/Hybrid erreicht in ${sm.goalWeeks} von ${sm.weeks} Wochen`,
+    ${viz('Konstanz', `${bk.monthly ? 'Einheiten pro Monat' : 'Einheiten pro Woche'} · Wochenziel ${goal}× Kraft/Hybrid erreicht in ${sm.goalWeeks} von ${sm.weeks} Wochen${sm.reha ? ` · dazu ${sm.reha}× Reha (zählt nicht mit)` : ''}`,
       stackedBarsSVG(bk, goal), legendHTML() + (bk.monthly && D.estimates.length ? '<p class="muted small"><i class="hatch-sw"></i>schraffiert = geschätzte Monate</p>' : ''))}
     ${viz('Kraftentwicklung', idx.count ? `Durchschnitt aus ${idx.count} Übungen, jeweils verglichen mit ihrem ersten Wert im Zeitraum (1RM, sonst Wiederholungen)` : '',
       idx.points.length > 1 ? indexLineSVG(idx.points) : '<p class="muted small">Sobald du Übungen mehrfach gemacht hast, siehst du hier deine Entwicklung.</p>')}
@@ -1174,9 +1193,9 @@ function openStartSheet({ tpl = null } = {}) {
   openLayer({
     tpl, loc: D.settings.location || 'studio', k: tpl?.kind || 'kraft',
     html: l => `<div class="sheet-body"><h2>${tpl ? esc(tpl.name) : 'Training starten'}</h2>
-      <p class="muted small">Wo trainierst du heute?</p>
-      <div class="chips">${Object.entries(LOC).map(([k, v]) => `<button class="chip big ${l.loc === k ? 'on' : ''}" data-act="ss-loc" data-k="${k}">${v}</button>`).join('')}</div>
-      ${tpl ? (hasHome(tpl) ? `<p class="hint">${tplPreview(tpl, l.loc)}</p>` : '') : `<p class="muted small" style="margin-top:14px">Art</p>
+      ${tpl?.kind === 'reha' ? `<p class="hint">${tplPreview(tpl, l.loc)}</p>` : `<p class="muted small">Wo trainierst du heute?</p>
+      <div class="chips">${Object.entries(LOC).map(([k, v]) => `<button class="chip big ${l.loc === k ? 'on' : ''}" data-act="ss-loc" data-k="${k}">${v}</button>`).join('')}</div>`}
+      ${tpl ? (hasHome(tpl) && tpl.kind !== 'reha' ? `<p class="hint">${tplPreview(tpl, l.loc)}</p>` : '') : `<p class="muted small" style="margin-top:14px">Art</p>
         <div class="chips">${['kraft', 'hybrid'].map(k => `<button class="chip big ${l.k === k ? 'on' : ''}" data-act="ss-kind" data-k="${k}">${KINDS[k].label}</button>`).join('')}</div>`}
       ${D.settings.coach.footCheck ? `<p class="muted small" style="margin-top:14px">Fuß/Sprunggelenk heute (0 = nichts, 10 = stark)</p>
         <div class="chips foot-chips">${Array.from({ length: 11 }, (_, n) => `<button class="chip ${l.foot === n ? 'on' : ''} ${n > 5 ? 'hi' : ''}" data-act="ss-foot" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
@@ -1198,7 +1217,7 @@ function openTemplate(tpl) {
       return `<div class="page">
       <div class="page-head"><button class="icon-btn" data-act="close-layer" aria-label="Zurück">${ICON.back}</button><h1>${isNew ? 'Neue Routine' : 'Routine bearbeiten'}</h1></div>
       <label class="field"><span>Name</span><input data-bind="tpl-name" value="${esc(t.name)}" placeholder="z. B. Ganzkörper A" autocomplete="off"></label>
-      <div class="chips">${['kraft', 'hybrid'].map(k => `<button class="chip big ${t.kind === k ? 'on' : ''}" data-act="tpl-kind" data-k="${k}"><i class="kdot k-${k}"></i>${KINDS[k].label}</button>`).join('')}</div>
+      <div class="chips">${['kraft', 'hybrid', 'reha'].map(k => `<button class="chip big ${t.kind === k ? 'on' : ''}" data-act="tpl-kind" data-k="${k}"><i class="kdot k-${k}"></i>${KINDS[k].label}</button>`).join('')}</div>
       ${t.kind === 'hybrid' || t.timer ? `<div class="card tcard"><div><b>⏱ Intervall-Timer</b><p class="muted small">${t.timer ? planSummary(t.timer) : 'Aus – stattdessen normale Pausen zwischen den Sätzen'}</p></div>
         <div class="btn-row"><button class="btn small" data-act="tpl-timer">${t.timer ? 'Einstellen' : 'Aktivieren'}</button>${t.timer ? '<button class="btn small ghost" data-act="tpl-timer-off">Ausschalten</button>' : ''}</div></div>` : ''}
       <p class="muted small" style="margin:14px 0 8px">Jeder Platz hat eine Übung fürs Studio und eine für Zuhause. Mit ${ICON.link} verbindest du zwei Plätze zum Supersatz.</p>
@@ -1369,7 +1388,7 @@ const actions = {
     const l = topLayer();
     pendingFoot = l.foot ?? null;
     closeLayer(() => l.tpl
-      ? startWorkout({ name: l.tpl.name, templateId: l.tpl.id, kind: l.tpl.kind || 'kraft', location: l.loc, note: l.tpl.note || '', entries: entriesFromTemplate(l.tpl, l.loc), timerPlan: l.tpl.timer || null })
+      ? startWorkout({ name: l.tpl.name, templateId: l.tpl.id, kind: l.tpl.kind || 'kraft', location: l.loc, note: l.tpl.note || '', entries: entriesFromTemplate(l.tpl, l.loc), timerPlan: l.tpl.timer || null, timerOffer: l.tpl.timerOffer || null })
       : startWorkout({ kind: l.k, location: l.loc, name: l.k === 'hybrid' ? 'Hybrid-Training' : 'Training' }));
   },
   'backlog'() { const go = () => { startWorkout({ name: 'Training', mode: 'edit' }); toast('Datum und Dauer oben anpassen'); }; layers.length ? closeLayer(go) : go(); },
@@ -1378,7 +1397,7 @@ const actions = {
   'tpl-edit'(el) { openTemplate(D.templates.find(x => x.id === el.dataset.id)); },
 
   // Training
-  'wo-kind'() { const A = D.active; A.kind = A.kind === 'kraft' ? 'hybrid' : 'kraft'; save(); renderView(); },
+  'wo-kind'() { const A = D.active; A.kind = { kraft: 'hybrid', hybrid: 'reha', reha: 'kraft' }[A.kind] || 'kraft'; save(); renderView(); },
   'wo-loc'() { const A = D.active; A.location = A.location === 'home' ? 'studio' : 'home'; save(); renderView(); },
   'add-ex'() {
     openPicker(ids => {
@@ -1387,6 +1406,16 @@ const actions = {
       save(); renderView();
       setTimeout(() => $(`#entry-${start}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     });
+  },
+  'add-block'(el) {
+    const t = D.templates.find(x => x.id === el.dataset.id); if (!t) return;
+    const start = D.active.entries.length;
+    const have = new Set(D.active.entries.map(e => e.exId));
+    const add = entriesFromTemplate(t, D.active.location).filter(e => !have.has(e.exId));
+    if (!add.length) { toast('Alles aus dem Block ist schon drin'); return; }
+    D.active.entries.push(...add);
+    save(); renderView(); toast(`${t.name} angehängt`);
+    setTimeout(() => $(`#entry-${start}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   },
   'add-set'(el) {
     const en = entryOf(el);
@@ -1404,7 +1433,7 @@ const actions = {
     const p = prev?.sets[si];
     const fields = sortFields(en.fields);
     for (const f of fields) if (s[f] == null && p && prev.fields.includes(f) && p[f] != null) s[f] = p[f];
-    if (fields.length && !hasValue(s, fields)) {
+    if (fields.length && !hasValue(s, fields) && !tickOnly(en.exId)) {
       row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake');
       toast('Trag erst einen Wert ein');
       return;
@@ -1414,7 +1443,7 @@ const actions = {
     // Supersatz: erst nach der letzten Übung der Runde Pause, sonst zur nächsten springen
     const members = en.group ? supersetMembers(en.group) : [];
     const nextIdx = members.length > 1 ? members[members.indexOf(ei) + 1] : undefined;
-    if (nextIdx === undefined && !D.active.timerPlan && !D.active.timer) {
+    if (nextIdx === undefined && !D.active.timerPlan && !D.active.timer && D.active.kind !== 'reha') {
       const rests = (members.length > 1 ? members : [ei]).map(i => restFor(exById(D.active.entries[i].exId), D.settings));
       startRest(Math.max(...rests));
     }
@@ -1595,7 +1624,7 @@ const actions = {
   'tm-open'() { openTimer(); },
   'tm-config'() {
     const A = D.active;
-    openTimerConfig(A.timerPlan, p => { A.timerPlan = p; if (A.kind === 'kraft') A.kind = 'hybrid'; save(); renderView(); });
+    openTimerConfig(A.timerPlan || A.timerOffer, p => { A.timerPlan = p; if (A.kind === 'kraft') A.kind = 'hybrid'; save(); renderView(); });
   },
   'tm-pause'() {
     const t = T(), now = Date.now();
@@ -1630,8 +1659,8 @@ const actions = {
   'rest-skip'() { D.active.restEnd = null; save(); renderRestbar(); },
   'finish'() {
     const A = D.active;
-    const all = A.entries.flatMap(e => e.sets.map(s => ({ s, f: sortFields(e.fields) })));
-    const done = all.filter(x => x.s.done && hasValue(x.s, x.f)).length;
+    const all = A.entries.flatMap(e => e.sets.map(s => ({ s, f: sortFields(e.fields), tick: tickOnly(e.exId) })));
+    const done = all.filter(x => x.s.done && (hasValue(x.s, x.f) || x.tick)).length;
     const undoneVals = all.filter(x => !x.s.done && x.f.length && hasValue(x.s, x.f)).length;
     if (A.mode !== 'live') {
       if (!done && !undoneVals) { toast('Noch keine Werte eingetragen'); return; }

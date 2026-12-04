@@ -1,5 +1,5 @@
 // Speichert alles lokal im Browser (localStorage). Backup per Export im Reiter "Mehr".
-import { SEED_EXERCISES, SEED_TEMPLATES } from './exercises.js';
+import { FOOT_SLOT, SEED_EXERCISES, SEED_TEMPLATES } from './exercises.js';
 
 const KEY = 'kraftkladde-v2';
 export const db = { data: null };
@@ -45,6 +45,9 @@ export function load() {
     if (i < 0) { if (!d.removedSeedTpls.includes(t.id)) d.templates.push(structuredClone(t)); }
     else if (!d.templates[i].edited && (d.templates[i].v || 1) < (t.v || 1)) d.templates[i] = structuredClone(t); // unveränderte Start-Routine aktualisieren
   }
+  // Alter Sammelpunkt „Fußgelenk-Übungen“ → kombinierbarer Platz mit den Übungen des Sprunggelenk-Blocks
+  for (const t of d.templates) for (const [i, it] of (t.items || []).entries())
+    if (it.studio === 'fuss-reha' || it.home === 'fuss-reha') t.items[i] = { ...structuredClone(FOOT_SLOT), sets: it.sets || 1, link: !!it.link };
   // Alter Kombi-Finisher in (auch selbst bearbeiteten) Routinen → drei Einzelübungen mit je eigenen kg/Wdh.
   for (const t of d.templates) {
     const i = (t.items || []).findIndex(it => it.studio === 'kb-finisher' || it.home === 'kb-finisher');
