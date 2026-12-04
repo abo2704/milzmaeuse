@@ -22,13 +22,14 @@ const strengthWorkouts = (ws, from) => ws.filter(w => w.start >= from && w.entri
 // ---------- Kennzahlen ----------
 export function summary(ws, estimates, from, goal) {
   const inRange = ws.filter(w => w.start >= from);
-  const sk = inRange.filter(w => (w.kind || 'kraft') !== 'lauf');
+  const sk = inRange.filter(w => !['lauf', 'reha'].includes(w.kind || 'kraft'));
+  const reha = inRange.filter(w => w.kind === 'reha').length;
   const weeks = Math.max(1, Math.round((weekStart(Date.now()).getTime() - weekStart(from).getTime()) / (7 * DAY)) + 1);
   const perWeek = {};
   for (const w of sk) { const k = weekStart(w.start).getTime(); perWeek[k] = (perWeek[k] || 0) + 1; }
   const goalWeeks = Object.values(perWeek).filter(n => n >= goal).length;
   const est = estimates.filter(e => new Date(e.month + '-01').getTime() >= from).reduce((a, e) => a + e.count, 0);
-  return { trainings: sk.length + est, runs: inRange.length - sk.length, perWeek: (sk.length + est) / weeks, goalWeeks, weeks, est };
+  return { trainings: sk.length + est, runs: inRange.filter(w => w.kind === 'lauf').length, reha, perWeek: (sk.length + est) / weeks, goalWeeks, weeks, est };
 }
 
 // Trainings pro Woche (bis 3 Monate) bzw. pro Monat, gestapelt nach Art
