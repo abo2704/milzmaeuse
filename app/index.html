@@ -127,6 +127,7 @@
   <h2 class="sec">Heute fällig <span class="r muted" id="due-cnt"></span></h2>
   <div class="card flush" id="today-tasks"></div>
 
+  <div id="menu-today"></div>
   <div id="low-hint"></div>
   <div id="idea-week"></div>
   <div id="memory"></div>
@@ -257,6 +258,13 @@
 
 <!-- FUTTER -->
 <section class="view" id="v-futter">
+  <h2 class="sec">Wochenkarte 🗓️ <span class="r muted" id="plan-range"></span></h2>
+  <div class="seg" id="plan-wk" style="margin-bottom:10px">
+    <button class="on" data-w="0">Diese Woche</button>
+    <button data-w="1">Nächste Woche</button>
+  </div>
+  <div id="plan"></div>
+
   <h2 class="sec">Futter fassen 🍳</h2>
   <form class="card" id="f-import" autocomplete="off" style="display:flex;flex-direction:column;gap:10px">
     <div class="add"><input id="import-url" type="url" inputmode="url" placeholder="KptnCook- oder Rezept-Link" aria-label="Rezept-Link" enterkeyhint="go"><button aria-label="Rezept holen">→</button></div>
@@ -268,6 +276,12 @@
   </form>
 
   <h2 class="sec">Mäuse-Rezeptbox <span class="r muted" id="recipe-cnt"></span></h2>
+  <div class="chips" id="r-sort" style="margin-bottom:10px">
+    <button class="chip on" data-s="new">Neueste</button>
+    <button class="chip" data-s="often">Oft gekocht</button>
+    <button class="chip" data-s="long">Lange nicht gekocht</button>
+    <button class="chip" data-s="stock">Viel im Vorrat</button>
+  </div>
   <div id="recipes"></div>
 </section>
 

@@ -53,7 +53,7 @@ function crumbs(el) {
 const tick = '<svg><use href="#tick"/></svg>';
 
 /* ============ Bottom-Sheet für Formulare ============ */
-function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, onDelete }) {
+function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, onDelete, delLabel = '🗑️', delConfirm = 'Wirklich löschen?' }) {
   const dlg = $('#sheet'), form = $('#sheet-form');
   const f = fd => {
     const v = values[fd.k] ?? fd.def ?? '';
@@ -65,7 +65,7 @@ function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, on
   };
   const rows = fields.map(fd => Array.isArray(fd) ? `<div class="grid2">${fd.map(f).join('')}</div>` : f(fd)).join('');
   form.innerHTML = `<h3>${title}</h3>${rows}<div class="sheet-actions">
-    ${onDelete ? '<button type="button" class="btn danger" data-a="del" style="width:auto">🗑️</button>' : ''}
+    ${onDelete ? '<button type="button" class="btn danger" data-a="del" style="width:auto">' + delLabel + '</button>' : ''}
     <button type="button" class="btn soft" data-a="cancel">Abbrechen</button>
     <button class="btn pink">${saveLabel}</button></div>`;
   form.onsubmit = async e => {
@@ -85,7 +85,7 @@ function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, on
   form.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'cancel') dlg.close();
-    if (a === 'del' && confirm('Wirklich löschen?')) { await act(onDelete); dlg.close(); }
+    if (a === 'del' && (!delConfirm || confirm(delConfirm))) { await act(onDelete); dlg.close(); }
   };
   if (dlg.open) dlg.close();
   dlg.showModal();
@@ -954,17 +954,151 @@ $('#idea-week').onclick = e => { if (e.target.closest('#goto-ideas')) { showView
 
 /* ---------- Rezeptbox ---------- */
 const DEFAULT_SERVINGS = 4; // Abendessen + Mittag zum Mitnehmen
+// Anteil der Zutaten, die im Vorrat sind (ohne Salz, Öl & Co.)
+function stockInfo(r) {
+  const parsed = r.ingredients.map(parseLine), chk = checkAgainstStock(parsed, S.stock_items).filter(x => x.status !== 'grund');
+  const have = chk.filter(x => x.status !== 'fehlt').length;
+  return { parsed, have, total: chk.length, share: chk.length ? have / chk.length : 0 };
+}
+const daysSinceCooked = r => (r.last_cooked ? daysBetween(r.last_cooked, today()) : 999);
+let rSort = store.get('mm-rsort') || 'new';
 function renderRecipes() {
-  renderIdeaOfWeek();
+  renderIdeaOfWeek(); renderPlan(); renderMenuToday();
   if (S.missing?.includes('recipes')) { $('#recipes').innerHTML = needSql('004_pinnwand_rezepte.sql'); return; }
-  const list = S.recipes.slice().sort((a, b) => b.created_at.localeCompare(a.created_at));
+  $$('#r-sort .chip').forEach(c => c.classList.toggle('on', c.dataset.s === rSort));
+  const info = new Map(S.recipes.map(r => [r.id, stockInfo(r)]));
+  const SORTS = {
+    new: (a, b) => b.created_at.localeCompare(a.created_at),
+    often: (a, b) => (b.cooked_count || 0) - (a.cooked_count || 0) || a.title.localeCompare(b.title),
+    long: (a, b) => daysSinceCooked(b) - daysSinceCooked(a) || a.title.localeCompare(b.title),
+    stock: (a, b) => info.get(b.id).share - info.get(a.id).share || a.title.localeCompare(b.title),
+  };
+  const list = S.recipes.slice().sort(SORTS[rSort] || SORTS.new);
   $('#recipe-cnt').textContent = list.length ? `${list.length} Rezepte` : '';
   $('#recipes').innerHTML = list.map(r => {
-    const parsed = r.ingredients.map(parseLine), chk = checkAgainstStock(parsed, S.stock_items).filter(x => x.status !== 'grund');
-    const have = chk.filter(x => x.status !== 'fehlt').length, est = estimate(parsed, r.servings);
+    const { parsed, have, total } = info.get(r.id), est = estimate(parsed, r.servings);
+    const pin = r.plan_week === wkStr(0) ? ' · 📌 diese Woche' : r.plan_week === wkStr(1) ? ' · 📌 nächste Woche' : '';
+    const last = r.last_cooked ? ` · zuletzt ${daysSinceCooked(r) === 0 ? 'heute' : `vor ${daysSinceCooked(r)} T.`}` : '';
     return `<button class="card recipe" data-recipe="${r.id}">${r.image ? `<img src="${esc(r.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="ph">🍳</span>'}
-      <span class="t"><b>${esc(r.title)}</b><small>≈ ${est.protein} g Eiweiß/Portion · ${have}/${chk.length} im Vorrat${r.cooked_count ? ` · ${r.cooked_count}× gekocht` : ''}</small></span></button>`;
+      <span class="t"><b>${esc(r.title)}</b><small>≈ ${est.protein} g Eiweiß/Portion · ${have}/${total} im Vorrat${r.cooked_count ? ` · ${r.cooked_count}× gekocht` : ''}${rSort === 'long' ? last : ''}${pin}</small></span></button>`;
   }).join('') || `<p class="empty">${empty('recipes')}</p>`;
+}
+$('#r-sort').onclick = e => {
+  const c = e.target.closest('[data-s]'); if (!c) return;
+  rSort = c.dataset.s; store.set('mm-rsort', rSort); renderRecipes();
+};
+
+/* ---------- Wochenkarte: Rezepte werden nur markiert, die Rezeptbox bleibt vollständig ---------- */
+const DAY_LONG = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const COOK = { p: ['P', 'Püßmaus kocht'], m: ['M', 'Müßmaus kocht'], b: ['👫', 'Ihr kocht zusammen'] };
+const UNPLAN = { plan_week: null, plan_day: null, plan_cook: null, plan_done: false };
+const wkStr = (off = 0) => { const d = weekStart(); d.setDate(d.getDate() + 7 * off); return d.toLocaleDateString('sv-SE'); };
+const todayIdx = () => (new Date().getDay() + 6) % 7;
+const hasPlan = () => DEMO || S.recipes.some(r => 'plan_week' in r); // Spalten erst nach supabase/006_*.sql
+const plannedFor = off => S.recipes.filter(r => r.plan_week === wkStr(off))
+  .sort((a, b) => (a.plan_day ?? 9) - (b.plan_day ?? 9) || a.title.localeCompare(b.title));
+let planOff = 0, cleaning = false;
+// Neue Woche: Gekochtes aus den Vorwochen wandert still zurück in die Box, Ungekochtes wird angeboten
+async function cleanOldPlans() {
+  const old = S.recipes.filter(r => r.plan_week && r.plan_week < wkStr(0) && r.plan_done);
+  if (cleaning || !old.length) return;
+  cleaning = true;
+  try { for (const r of old) await db.update('recipes', r.id, UNPLAN); } finally { cleaning = false; }
+}
+function planRow(r) {
+  const isToday = planOff === 0 && r.plan_day === todayIdx();
+  const [av, who] = COOK[r.plan_cook] || ['', 'wer kocht? noch offen'];
+  const day = r.plan_day == null ? 'irgendwann' : DAY_LONG[r.plan_day] + (isToday ? ' · heute!' : '');
+  return `<div class="task ${r.plan_done ? 'waiting' : ''}">
+    ${r.plan_done ? '<span class="check wait" aria-hidden="true">😋</span>' : `<button class="check" data-cooked="${r.id}" aria-label="${esc(r.title)} gekocht">${tick}</button>`}
+    <button class="t plan-t" data-recipe="${r.id}"><b>${esc(r.title)}</b><small>${day} · ${who}${r.plan_done ? ' · gekocht' : ''}</small></button>
+    <span class="av ${r.plan_cook === 'b' ? 'z' : r.plan_cook || ''}">${av}</span>
+    <button class="more" data-plan="${r.id}" aria-label="Planung ändern">⋯</button></div>`;
+}
+// Vorschläge: lange nicht gekocht + viel im Vorrat
+function planSuggestions() {
+  return S.recipes.filter(r => !r.plan_week || r.plan_week < wkStr(0))
+    .map(r => [r, Math.min(daysSinceCooked(r), 60) / 12 + stockInfo(r).share * 5])
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r]) => r);
+}
+function renderPlan() {
+  const el = $('#plan');
+  $('#plan-wk').hidden = !hasPlan() || S.missing?.includes('recipes');
+  if (S.missing?.includes('recipes')) { el.innerHTML = ''; return; }
+  if (!hasPlan()) { el.innerHTML = S.recipes.length ? needSql('006_wochenkarte.sql') : `<p class="empty">Erst ein paar Rezepte sammeln, dann hier für die Woche anpinnen. 📌</p>`; return; }
+  cleanOldPlans().catch(console.error);
+  $$('#plan-wk button').forEach(b => b.classList.toggle('on', Number(b.dataset.w) === planOff));
+  $('#plan-range').textContent = `${fmtDay(wkStr(planOff))} – ${fmtDay(addDays(wkStr(planOff), 6))}`;
+  const list = plannedFor(planOff);
+  const left = planOff === 0 ? S.recipes.filter(r => r.plan_week && r.plan_week < wkStr(0) && !r.plan_done) : [];
+  let h = '';
+  if (left.length) h += `<div class="card" style="background:var(--cheese-soft);border:0;margin-bottom:10px"><b class="small">Letzte Woche nicht gekocht. Mitnehmen?</b>`
+    + left.map(r => `<div class="row" style="margin-top:8px;gap:6px"><span class="t" style="flex:1;min-width:0"><b style="white-space:normal">${esc(r.title)}</b></span><button class="btn pink" style="width:auto;padding:8px 12px" data-carry="${r.id}">📌 Ja</button><button class="btn soft" style="width:auto;padding:8px 12px" data-unplan="${r.id}">Nein</button></div>`).join('') + '</div>';
+  h += list.length ? `<div class="card flush">${list.map(planRow).join('')}</div>`
+    : `<p class="empty">${planOff ? 'Für nächste Woche ist noch nichts angepinnt. Vorplanen spart Mäuse! 🐭' : empty('plan')}</p>`;
+  if (list.some(r => !r.plan_done)) h += `<button class="btn pink" id="plan-shop" style="margin-top:10px">🛒 Zutaten für ${planOff ? 'nächste' : 'diese'} Woche</button>`;
+  const sug = list.length < 4 ? planSuggestions() : [];
+  if (sug.length) h += `<p class="small muted" style="margin:12px 4px 6px;font-weight:800">💡 Vorschläge: lange nicht gekocht oder viel im Vorrat</p><div class="chips">${sug.map(r => `<button class="chip" data-plan="${r.id}">📌 ${esc(r.title)}</button>`).join('')}</div>`;
+  el.innerHTML = h;
+}
+$('#plan-wk').onclick = e => { const b = e.target.closest('[data-w]'); if (!b) return; planOff = Number(b.dataset.w); renderPlan(); };
+function planSheet(r) {
+  const cur = r.plan_week && r.plan_week >= wkStr(0);
+  sheet({
+    title: `📌 ${esc(r.title)}`, saveLabel: cur ? 'Speichern' : 'Anpinnen',
+    fields: [
+      { k: 'plan_week', label: 'Welche Woche?', type: 'select', options: [[wkStr(0), `Diese Woche (ab ${fmtDay(wkStr(0))})`], [wkStr(1), `Nächste Woche (ab ${fmtDay(wkStr(1))})`]] },
+      [{ k: 'plan_day', label: 'Tag (optional)', type: 'select', num: true, options: [['null', 'irgendwann'], ...DAY_LONG.map((d, i) => [i, d])] },
+       { k: 'plan_cook', label: 'Wer kocht?', type: 'select', options: [['b', '👫 Zusammen'], ['p', 'Püßmaus'], ['m', 'Müßmaus']] }],
+    ],
+    values: { plan_week: cur ? r.plan_week : wkStr(planOff), plan_day: r.plan_day ?? 'null', plan_cook: r.plan_cook || 'b' },
+    onSave: async v => { await db.update('recipes', r.id, { ...v, plan_done: r.plan_week === v.plan_week ? r.plan_done : false }); toast(`📌 Auf der Wochenkarte${v.plan_day == null ? '' : ` für ${DAY_LONG[v.plan_day]}`}`); },
+    onDelete: cur ? () => db.update('recipes', r.id, UNPLAN) : undefined, delLabel: 'Abpinnen', delConfirm: '',
+  });
+}
+// Zutaten aller ungekochten Rezepte der Woche zusammenrechnen und mit dem Vorrat abgleichen
+function planShop() {
+  const agg = new Map();
+  for (const r of plannedFor(planOff).filter(x => !x.plan_done)) {
+    const f = DEFAULT_SERVINGS / (Number(r.servings) || 2);
+    for (const x of checkAgainstStock(r.ingredients.map(parseLine), S.stock_items)) {
+      if (x.status === 'grund') continue;
+      // "Zwiebel" + "Zwiebeln" zusammenfassen: Mehrzahl-n/-s abschneiden
+      const k = x.key.toLowerCase().replace(/(?<=[a-zäöüß]{3})[ns]$/, '') + '|' + (x.unit || ''), add = x.qty == null ? null : x.qty * f, a = agg.get(k);
+      if (!a) agg.set(k, { ...x, sq: add, from: [r.title] });
+      else { a.sq = a.sq == null || add == null ? null : a.sq + add; if (!a.from.includes(r.title)) a.from.push(r.title); }
+    }
+  }
+  const ORDER = { fehlt: 0, knapp: 1, da: 2 };
+  const items = [...agg.values()].sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.key.localeCompare(b.key));
+  const sel = new Set(items.map((x, i) => (x.status === 'da' ? -1 : i)).filter(i => i >= 0));
+  infoSheet(`🛒 Zutaten für ${planOff ? 'nächste' : 'diese'} Woche`,
+    `<p class="small muted" style="font-weight:700">Für je ${DEFAULT_SERVINGS} Portionen zusammengerechnet. Was fehlt oder knapp ist, ist schon angehakt.</p>
+     <div class="legend2"><span>✅ da</span><span>⚠️ knapp</span><span>🛒 fehlt</span></div>`
+    + items.map((x, i) => `<label class="ing"><input type="checkbox" data-pi="${i}" ${sel.has(i) ? 'checked' : ''}><span class="q">${esc(fmtQty(x.sq, x.unit))}</span><span class="n">${esc(x.name)}<small class="muted" style="display:block;font-weight:600">${esc(x.from.join(', '))}</small></span><span class="s">${STATUS_ICON[x.status]}</span></label>`).join(''),
+    [{ label: '🛒 Auf die Liste', cls: 'pink', onClick: async () => {
+      const chosen = $$('#sheet-form [data-pi]').filter(c => c.checked).map(c => items[Number(c.dataset.pi)]);
+      if (!chosen.length) return toast('Nichts ausgewählt.');
+      const n = await addIngredientsToList(chosen.map(x => ({ ...x, src: x.from.join(', ') })), 'Wochenkarte');
+      $('#sheet').close(); toast(`🛒 ${n.added} neu auf der Liste${n.merged ? `, ${n.merged} zusammengefasst` : ''}`, DUR.important);
+    } }]);
+}
+$('#plan').addEventListener('click', e => {
+  const id = x => S.recipes.find(r => r.id === x);
+  const b = e.target.closest('[data-carry],[data-unplan],[data-plan],[data-cooked],#plan-shop'); if (!b) return;
+  if (b.id === 'plan-shop') return planShop();
+  if (b.dataset.carry) return act(() => db.update('recipes', b.dataset.carry, { plan_week: wkStr(0), plan_done: false }));
+  if (b.dataset.unplan) return act(() => db.update('recipes', b.dataset.unplan, UNPLAN));
+  if (b.dataset.plan) return planSheet(id(b.dataset.plan));
+  if (b.dataset.cooked) { const r = id(b.dataset.cooked); crumbs(b); return cookRecipe(r, checkAgainstStock(r.ingredients.map(parseLine), S.stock_items)); }
+});
+// Auf "Heute": was steht heute auf der Karte?
+function renderMenuToday() {
+  const list = hasPlan() ? S.recipes.filter(x => x.plan_week === wkStr(0) && x.plan_day === todayIdx() && !x.plan_done) : [];
+  $('#menu-today').innerHTML = list.length ? `<h2 class="sec">Heute im Mausbau-Menü 🍽️</h2>` + list.map(x => {
+    const who = x.plan_cook === 'b' ? 'Ihr kocht heute zusammen 👫' : x.plan_cook === S.me ? 'Du bist heute Chefkoch-Maus 👨‍🍳' : x.plan_cook ? `${NAME(x.plan_cook)} kocht heute für dich 😋` : 'Wer kocht? Noch offen';
+    return `<button class="card row" data-recipe="${x.id}" style="width:100%;text-align:left;background:var(--cheese-soft);border:0;margin-bottom:8px">${x.image ? `<img src="${esc(x.image)}" alt="" style="width:44px;height:44px;border-radius:12px;object-fit:cover" referrerpolicy="no-referrer">` : '<span style="font-size:26px">🍳</span>'}<span class="t"><b style="white-space:normal">${esc(x.title)}</b><small>${who}</small></span><span class="muted">›</span></button>`;
+  }).join('') : '';
 }
 const STATUS_ICON = { da: '✅', knapp: '⚠️', fehlt: '🛒', grund: '🧂' };
 
@@ -1001,6 +1135,7 @@ function openRecipe(data, saved) {
       const n = await addIngredientsToList([...selected].map(i => ({ ...parsed[i], sq: parsed[i].qty == null ? null : parsed[i].qty * f })), data.title);
       $('#sheet').close(); toast(`🛒 ${n.added} neu auf der Liste${n.merged ? `, ${n.merged} zusammengefasst` : ''}`, DUR.important);
     } },
+    ...(saved && hasPlan() ? [{ label: saved.plan_week >= wkStr(0) ? '📌 Geplant' : '📌 Planen', onClick: () => planSheet(saved) }] : []),
     ...(saved ? [{ label: '🍳 Gekocht!', onClick: () => cookRecipe(saved, chk0) }]
       : [{ label: '💾 Speichern', onClick: async () => { await ensureSaved(); $('#sheet').close(); toast('💾 In der Rezeptbox gespeichert'); } }]),
     ...(saved ? [{ label: '🗑️', onClick: async () => { if (confirm('Rezept aus der Rezeptbox löschen?')) { await db.remove('recipes', saved.id); $('#sheet').close(); } } }] : []),
@@ -1025,10 +1160,10 @@ async function addIngredientsToList(items, title) {
     if (ex) {
       const p = parseLine(`${ex.qty || ''} x`);
       const q = p.qty != null && p.unit === it.unit && it.sq != null ? fmtQty(p.qty + it.sq, it.unit) : [ex.qty, qtyTxt].filter(Boolean).join(' + ');
-      await db.update('shopping_items', ex.id, { qty: q, source: ex.source || `für: ${title}` });
+      await db.update('shopping_items', ex.id, { qty: q, source: ex.source || `für: ${it.src || title}` });
       ex.qty = q; merged++;
     } else {
-      await db.insert('shopping_items', { name: it.key, qty: qtyTxt, add_qty: 1, aisle: guessAisle(it.key), source: `für: ${title}`, created_by: S.me });
+      await db.insert('shopping_items', { name: it.key, qty: qtyTxt, add_qty: 1, aisle: guessAisle(it.key), source: `für: ${it.src || title}`, created_by: S.me });
       added++;
     }
   }
@@ -1037,17 +1172,19 @@ async function addIngredientsToList(items, title) {
 // Gekocht: Vorrat abziehen, Käse verdienen, Zähler hochsetzen
 function cookRecipe(r, chk) {
   const used = [...new Map(chk.filter(x => x.stock && Number(x.stock.qty) > 0).map(x => [x.stock.id, x.stock])).values()];
+  // Auf der Wochenkarte (diese oder letzte Woche): als gekocht markieren; "zusammen" teilt den Käse
+  const onPlan = r.plan_week && r.plan_week <= wkStr(0), team = onPlan && r.plan_cook === 'b';
   infoSheet(`🍳 ${esc(r.title)} gekocht?`,
     (used.length ? `<p class="small muted" style="font-weight:700">Was ist dabei aufgebraucht worden? Wird je 1 vom Vorrat abgezogen.</p>`
       + used.map(s => `<label class="ing"><input type="checkbox" data-use="${s.id}" checked><span class="n">${esc(s.name)}</span><span class="small muted">noch ${s.qty} ${esc(s.unit)}</span></label>`).join('')
-      : '<p class="small muted">Keine Vorratsartikel betroffen.</p>') + '<p class="small" style="font-weight:800">Kochen zählt als Haushalt: +15 🧀</p>',
+      : '<p class="small muted">Keine Vorratsartikel betroffen.</p>') + `<p class="small" style="font-weight:800">Kochen zählt als Haushalt: +15 🧀${team ? ', geteilt zwischen euch 👫' : ''}</p>`,
     [{ label: '🍳 Ja, gekocht!', cls: 'pink', onClick: async () => {
       const ids = $$('#sheet-form [data-use]').filter(c => c.checked).map(c => c.dataset.use);
       for (const id of ids) { const s = S.stock_items.find(x => x.id === id); if (s) await db.update('stock_items', id, { qty: Math.max(0, Number(s.qty) - 1) }); }
-      await db.update('recipes', r.id, { cooked_count: (r.cooked_count || 0) + 1, last_cooked: today() });
+      await db.update('recipes', r.id, { cooked_count: (r.cooked_count || 0) + 1, last_cooked: today(), ...(onPlan ? { plan_done: true } : {}) });
       const task = { name: `„${r.title}“ gekocht`, points: 15 };
-      const [log] = await db.insert('task_log', { task_name: task.name, points: 15, by_who: S.me });
-      $('#sheet').close(); lastDone = null; praise(task, [log]);
+      const logs = team ? await logTogether({ id: null, name: task.name, points: 15 }) : await db.insert('task_log', { task_name: task.name, points: 15, by_who: S.me });
+      $('#sheet').close(); lastDone = null; praise(task, logs);
     } }]);
 }
 async function importFrom(url) {
@@ -1166,7 +1303,7 @@ function showView(v) {
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showView(b.dataset.v); };
 
 /* ============ Los geht's ============ */
-const APP_VERSION = 'v11'; // gleich halten mit VERSION in sw.js
+const APP_VERSION = 'v12'; // gleich halten mit VERSION in sw.js
 $('.foot').textContent = `Die Milzmäuse ${APP_VERSION} · mausgezeichnet mit 🧀 gebaut`;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Kommt eine neue Version, einmal automatisch neu laden, damit alte und neue Dateien nicht gemischt laufen

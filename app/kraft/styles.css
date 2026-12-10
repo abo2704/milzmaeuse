@@ -6,7 +6,7 @@
   --danger:#E57373; --danger-soft:rgba(229,115,115,.12);
   --gold:#D9B66E; --gold-soft:rgba(217,182,110,.14);
   --warm:#C9A26B;
-  --k-kraft:#199E70; --k-hybrid:#D95926; --k-lauf:#3987E5;
+  --k-kraft:#199E70; --k-hybrid:#D95926; --k-lauf:#3987E5; --k-reha:#9085E9;
   --radius:18px; --shadow:0 1px 0 rgba(255,255,255,.025) inset, 0 10px 30px rgba(0,0,0,.28);
   color-scheme:dark;
 }
@@ -17,7 +17,7 @@
     --accent:#3F6B4E; --accent-ink:#FFFFFF; --accent-text:#3A6448; --accent-soft:rgba(63,107,78,.10);
     --danger:#C24848; --danger-soft:rgba(194,72,72,.09);
     --gold:#A87A1E; --gold-soft:rgba(200,150,40,.14); --warm:#A7742E;
-    --k-kraft:#1BAF7A; --k-hybrid:#EB6834; --k-lauf:#2A78D6;
+    --k-kraft:#1BAF7A; --k-hybrid:#EB6834; --k-lauf:#2A78D6; --k-reha:#6250D6;
     --shadow:0 1px 2px rgba(20,24,22,.04), 0 8px 22px rgba(20,24,22,.06);
     color-scheme:light;
   }
@@ -48,9 +48,10 @@ h3.month{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(
 
 /* Arten-Farben */
 .kdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px;background:var(--k-kraft)}
-.kdot.k-hybrid{background:var(--k-hybrid)} .kdot.k-lauf{background:var(--k-lauf)}
+.kdot.k-hybrid{background:var(--k-hybrid)} .kdot.k-lauf{background:var(--k-lauf)} .kdot.k-reha{background:var(--k-reha)}
 .legend{display:flex;gap:16px;font-size:12.5px;color:var(--muted);margin:10px 2px 4px}
-.k-border-kraft{border-left:3px solid var(--k-kraft)} .k-border-hybrid{border-left:3px solid var(--k-hybrid)} .k-border-lauf{border-left:3px solid var(--k-lauf)}
+.k-border-kraft{border-left:3px solid var(--k-kraft)} .k-border-hybrid{border-left:3px solid var(--k-hybrid)} .k-border-lauf{border-left:3px solid var(--k-lauf)} .k-border-reha{border-left:3px solid var(--k-reha)}
+.quick-reha{border-left:3px solid var(--k-reha);margin-top:14px}
 
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:14px;background:var(--surface-2);font-weight:650;font-size:15px;text-align:center;transition:transform .08s, background .15s}

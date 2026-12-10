@@ -35,6 +35,7 @@ export const EMPTY = {
   rewards: ['Noch keine Belohnungen. Wofür nagt ihr denn so fleißig? 🧀'],
   contracts: ['Noch keine Verträge. Oben antippen und loslegen. Hier geht es um eure Mäuse! 💶'],
   ideas: ['Noch keine offenen Ideen. Was wolltet ihr schon immer mal machen? 💡', 'Die Pinnwand ist leer. Zeit für ein paar Mausideen! 💡', 'Keine Ideen? Ach du dickes Mäuschen! Pinnt was an. 📌'],
+  plan: ['Noch nichts angepinnt. Was kommt diese Woche auf den Mäusetisch? 🍽️', 'Die Wochenkarte ist leer. Rezept antippen und „📌 Planen“ wählen.', 'Leere Karte, hungrige Mäuse. Zeit fürs Anpinnen! 📌'],
   recipes: ['Noch keine Rezepte. Teile eins aus KptnCook oder füge einen Link ein. 🍳', 'Die Rezeptbox ist mausleer. Zeit für Futter-Nachschub! 🍳'],
   diary: ['Noch keine Momente. Der erste schöne Moment wartet schon! ✨', 'Das Tagebuch ist noch blank. Schreibt eure erste Mausgeschichte! 📖'],
   baby: ['Alles erledigt. Mini-Maus kann kommen! 👶', 'Checkliste leer, Mäuseschühchen bereit. Mini-Maus, wir sind so weit! 👟'],

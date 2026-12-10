@@ -17,7 +17,7 @@ const DEFAULTS = {
   rewards: () => ({ emoji: '🎁', cost: 250, redeemed_count: 0 }),
   baby_todos: () => ({ hint: '', due_label: '', urgent: false, done: false, sort: 0 }),
   ideas: () => ({ category: 'wohnung', body: '', link: '', status: 'idee', paws: [], done_at: null }),
-  recipes: () => ({ source_url: '', image: '', servings: 2, ingredients: [], note: '', cooked_count: 0, last_cooked: null }),
+  recipes: () => ({ source_url: '', image: '', servings: 2, ingredients: [], note: '', cooked_count: 0, last_cooked: null, plan_week: null, plan_day: null, plan_cook: null, plan_done: false }),
   contracts: () => ({ category: 'sonstiges', provider: '', owner: 'g', cost: 0, billing: 'monat', end_date: null, notice_months: 1, renewal_months: 0, remind_weeks: 6, price_until: null, customer_no: '', note: '' }),
 };
 
