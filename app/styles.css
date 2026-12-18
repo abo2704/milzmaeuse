@@ -147,6 +147,11 @@ button.stat{cursor:pointer;width:100%}
 .item .check{width:26px;height:26px;border-radius:9px}
 .item .t b{font-size:15px}
 .item.done .t b{text-decoration:line-through;color:var(--muted)}
+.item.offer{box-shadow:inset 4px 0 0 var(--cheese)}
+.item.later{opacity:.6}
+.offer-meta{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none;max-width:45%}
+.offer-meta .tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.offer-when{font-size:11px;font-weight:800;color:var(--muted)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:900;font-size:15px;padding:13px 16px;border-radius:14px;background:var(--ink);color:var(--bg);width:100%}
 .btn.soft{background:var(--surface-2);color:var(--ink)}
 .btn.pink{background:var(--pink-strong);color:#fff}

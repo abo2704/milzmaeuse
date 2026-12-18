@@ -130,6 +130,7 @@
 
   <div id="menu-today"></div>
   <div id="low-hint"></div>
+  <div id="offer-hint"></div>
   <div id="idea-week"></div>
   <div id="memory"></div>
 
@@ -186,8 +187,12 @@
       <input id="shop-in" placeholder="z. B. Skyr, 3 Becher" aria-label="Artikel hinzufügen" enterkeyhint="done">
       <button aria-label="Hinzufügen">+</button>
     </form>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button type="button" class="btn soft" id="add-offer">🏷️ Angebot aus dem Prospekt</button>
+    </div>
+    <div class="chips" id="shop-store" style="margin-top:12px" hidden></div>
     <div id="shop"></div>
-    <p class="small muted" style="margin:14px 4px">Tipp: „Name, Menge“ eintippen. Abgehakte Vorratsartikel wandern automatisch in die Vorratskammer.</p>
+    <p class="small muted" style="margin:14px 4px">Tipp: „Name, Menge“ eintippen. Abgehakte Vorratsartikel wandern automatisch in die Vorratskammer. Im Laden oben den Laden antippen: Dann siehst du nur dessen Angebote plus alles Normale.</p>
   </div>
 
   <div class="pane" id="p-vorrat">

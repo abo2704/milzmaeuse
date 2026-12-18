@@ -62,7 +62,7 @@ function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, on
     if (fd.type === 'select') return `<div class="field"><label for="${id}">${fd.label}</label><select id="${id}" name="${fd.k}">${fd.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></div>`;
     if (fd.type === 'file') return `<div class="field"><label for="${id}">${fd.label}</label><input id="${id}" name="${fd.k}" type="file" accept="${esc(fd.accept || '')}">${fd.ph ? `<small class="muted">${esc(fd.ph)}</small>` : ''}</div>`;
     if (fd.type === 'textarea') return `<div class="field"><label for="${id}">${fd.label}</label><textarea id="${id}" name="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v)}</textarea></div>`;
-    return `<div class="field"><label for="${id}">${fd.label}</label><input id="${id}" name="${fd.k}" type="${fd.type === 'number' ? 'text' : fd.type || 'text'}" value="${esc(fd.type === 'number' ? String(v).replace('.', ',') : v)}" ${fd.req ? 'required' : ''} ${fd.type === 'number' ? 'inputmode="decimal" pattern="[0-9]*[.,]?[0-9]*" title="Zahl, z. B. 89,90"' : ''} placeholder="${esc(fd.ph || '')}" ${fd.max ? `maxlength="${fd.max}"` : ''}></div>`;
+    return `<div class="field"><label for="${id}">${fd.label}</label><input id="${id}" name="${fd.k}" type="${fd.type === 'number' ? 'text' : fd.type || 'text'}" value="${esc(fd.type === 'number' ? String(v).replace('.', ',') : v)}" ${fd.req ? 'required' : ''} ${fd.type === 'number' ? 'inputmode="decimal" pattern="[0-9]*[.,]?[0-9]*" title="Zahl, z. B. 89,90"' : ''} placeholder="${esc(fd.ph || '')}" ${fd.max ? `maxlength="${fd.max}"` : ''} ${fd.list ? `list="dl-${fd.k}"` : ''}>${fd.list ? `<datalist id="dl-${fd.k}">${fd.list.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}</div>`;
   };
   const rows = fields.map(fd => Array.isArray(fd) ? `<div class="grid2">${fd.map(f).join('')}</div>` : f(fd)).join('');
   form.innerHTML = `<h3>${title}</h3>${rows}<div class="sheet-actions">
@@ -335,6 +335,8 @@ function renderHeute() {
 
   const low = S.stock_items.filter(isLow).length;
   $('#low-hint').innerHTML = low ? `<h2 class="sec">Vorrat</h2><button class="card row" data-go="vorrat" style="width:100%;text-align:left"><span style="font-size:24px">🧺</span><span class="t"><b>${low} ${low === 1 ? 'Artikel wird' : 'Artikel werden'} knapp</b><small>Tippen, um sie auf die Liste zu setzen</small></span><span class="muted">›</span></button>` : '';
+  const endSoon = S.shopping_items.filter(s => s.offer && !s.done && s.offer_until && !offerUpcoming(s) && [0, 1].includes(daysBetween(today(), s.offer_until)));
+  $('#offer-hint').innerHTML = endSoon.length ? `<button class="card row" data-go="liste" style="width:100%;text-align:left;margin-top:8px;background:var(--cheese-soft);border:0"><span style="font-size:24px">🏷️</span><span class="t" style="white-space:normal"><b style="white-space:normal">${endSoon.length === 1 ? `Angebot „${esc(endSoon[0].name)}“ (${esc(endSoon[0].shop || '')}) endet` : `${endSoon.length} Angebote enden`} ${endSoon.every(s => s.offer_until === today()) ? 'heute' : 'bald'}</b><small>${esc([...new Set(endSoon.map(s => s.shop).filter(Boolean))].join(', '))} – schnell zuschnappen, Mäuse!</small></span><span class="muted">›</span></button>` : '';
 
   if (awayInfo) {
     const pts = awayInfo.reduce((a, l) => a + l.points, 0), who = NAME(awayInfo[0].by_who);
@@ -666,15 +668,81 @@ const nameMatch = (itemName, stockName) => {
   return a.startsWith(b) || (a.length >= 3 && b.startsWith(a));
 };
 const onList = name => S.shopping_items.some(x => !x.done && nameMatch(x.name, name));
-function renderShop() {
-  const open = S.shopping_items.filter(s => !s.done), got = S.shopping_items.filter(s => s.done);
-  const row = s => `<div class="item ${s.done ? 'done' : ''}" data-item="${s.id}"><button class="check" aria-label="${esc(s.name)} abhaken">${tick}</button><div class="t"><b>${esc(s.name)}</b>${s.qty || s.source ? `<small>${esc(s.qty)}${s.qty && s.source ? ' · ' : ''}${s.source ? esc(s.source) : ''}</small>` : ''}</div><button class="more" data-edit-item="${s.id}" aria-label="Bearbeiten">⋯</button></div>`;
-  const aisles = AISLES.filter(a => open.some(s => s.aisle === a)).concat([...new Set(open.map(s => s.aisle))].filter(a => !AISLES.includes(a)));
-  $('#shop').innerHTML = (open.length ? aisles.map(a => `<div class="aisle">${esc(a)}</div><div class="card flush">${open.filter(s => s.aisle === a).map(row).join('')}</div>`).join('') : `<p class="empty" style="margin-top:16px">${empty('shop')}</p>`)
-    + (got.length ? `<div class="aisle row" style="justify-content:space-between">✅ Im Korb (${got.length})<button class="link" id="clear-done">Korb leeren</button></div><div class="card flush" style="opacity:.7">${got.map(row).join('')}</div>` : '');
-  $('#shop-cnt').textContent = open.length ? `${open.length} offen` : '';
-  $('#shop-dot').hidden = !open.length; $('#shop-dot').textContent = open.length;
+/* Angebote: Einträge mit offer=true, Laden (shop) und Zeitraum. Abgelaufene fliegen aus der Liste in „Verpasst“. */
+const STORES = ['Aldi', 'Edeka', 'Rewe', 'Lidl', 'Kaufland', 'Netto', 'Penny', 'dm', 'Rossmann'];
+const fmtWd = s => parseDay(s).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
+const offerExpired = s => s.offer && s.offer_until && s.offer_until < today();
+const offerUpcoming = s => s.offer && s.offer_from && s.offer_from > today();
+function offerTag(s) {
+  const price = s.offer_price ? ' ' + euro(Number(s.offer_price)) : '';
+  const left = s.offer_until ? daysBetween(today(), s.offer_until) : null;
+  const when = offerUpcoming(s) ? `ab ${fmtWd(s.offer_from)}` : left === null ? '' : left === 0 ? 'nur heute!' : left === 1 ? 'bis morgen' : `bis ${fmtWd(s.offer_until)}`;
+  const cls = offerUpcoming(s) ? '' : left !== null && left <= 1 ? 'red' : 'cheese';
+  return `<span class="tag ${cls}" style="flex:none">🏷️ ${esc(s.shop || 'Angebot')}${price}</span>${when ? `<small class="offer-when">${when}</small>` : ''}`;
 }
+let shopStore = store.get('mm-store') || 'all';
+function renderShop() {
+  const all = S.shopping_items.filter(s => !s.done), got = S.shopping_items.filter(s => s.done);
+  const missed = all.filter(offerExpired);
+  const live = all.filter(s => !offerExpired(s));
+  const stores = [...new Set(live.filter(s => s.offer && s.shop).map(s => s.shop))].sort();
+  if (shopStore !== 'all' && !stores.includes(shopStore)) shopStore = 'all';
+  $('#shop-store').hidden = !stores.length;
+  $('#shop-store').innerHTML = stores.length ? [['all', 'Überall'], ...stores.map(x => [x, '🏪 ' + x])].map(([k, l]) => `<button class="chip ${k === shopStore ? 'on' : ''}" data-store="${esc(k)}">${esc(l)}</button>`).join('') : '';
+  // Im Laden: normale Artikel + Angebote genau dieses Ladens. Andere Angebote nur als Hinweis.
+  const here = s => shopStore === 'all' || !s.offer || s.shop === shopStore || !s.shop;
+  const open = live.filter(here), elsewhere = live.filter(s => !here(s));
+  const row = s => {
+    const sub = [s.qty, s.offer ? '' : s.source].filter(Boolean).map(esc).join(' · ');
+    return `<div class="item ${s.done ? 'done' : ''} ${s.offer ? 'offer' : ''} ${offerUpcoming(s) ? 'later' : ''}" data-item="${s.id}"><button class="check" aria-label="${esc(s.name)} abhaken">${tick}</button><div class="t"><b>${esc(s.name)}</b>${sub ? `<small>${sub}</small>` : ''}</div>${s.offer && !s.done ? `<div class="offer-meta">${offerTag(s)}</div>` : ''}<button class="more" data-edit-item="${s.id}" aria-label="Bearbeiten">⋯</button></div>`;
+  };
+  const aisles = AISLES.filter(a => open.some(s => s.aisle === a)).concat([...new Set(open.map(s => s.aisle))].filter(a => !AISLES.includes(a)));
+  const byAisle = a => open.filter(s => s.aisle === a).sort((x, y) => offerUpcoming(x) - offerUpcoming(y));
+  const otherShops = [...new Set(elsewhere.map(s => s.shop))];
+  $('#shop').innerHTML = (open.length ? aisles.map(a => `<div class="aisle">${esc(a)}</div><div class="card flush">${byAisle(a).map(row).join('')}</div>`).join('') : `<p class="empty" style="margin-top:16px">${empty('shop')}</p>`)
+    + (elsewhere.length ? `<p class="small muted" style="margin:10px 4px">🏷️ ${elsewhere.length} ${elsewhere.length === 1 ? 'Angebot' : 'Angebote'} bei ${otherShops.map(esc).join(', ')} ausgeblendet – <button class="link" data-store="all">alle zeigen</button></p>` : '')
+    + (missed.length ? `<div class="aisle row" style="justify-content:space-between">⌛ Angebot verpasst (${missed.length})<button class="link" id="clear-missed">Weg damit</button></div><div class="card flush" style="opacity:.6">${missed.map(s => `<div class="item" data-missed="${s.id}"><div class="t" style="margin-left:6px"><b>${esc(s.name)}</b><small>${esc(s.shop || '')} · lief bis ${fmtWd(s.offer_until)}</small></div><button class="link" data-keep="${s.id}" style="flex:none">trotzdem kaufen</button></div>`).join('')}</div>` : '')
+    + (got.length ? `<div class="aisle row" style="justify-content:space-between">✅ Im Korb (${got.length})<button class="link" id="clear-done">Korb leeren</button></div><div class="card flush" style="opacity:.7">${got.map(row).join('')}</div>` : '');
+  const n = live.length;
+  $('#shop-cnt').textContent = n ? `${n} offen` : '';
+  $('#shop-dot').hidden = !n; $('#shop-dot').textContent = n;
+}
+const OFFER_FIELDS = [
+  { k: 'name', label: 'Was gibt’s günstig?', req: true, ph: 'z. B. Lachsfilet, Kaffee, Windeln' },
+  [{ k: 'shop', label: 'Wo?', req: true, list: STORES, ph: 'z. B. Aldi' },
+   { k: 'offer_price', label: 'Preis € (optional)', type: 'number' }],
+  [{ k: 'offer_from', label: 'Gültig ab', type: 'date' },
+   { k: 'offer_until', label: 'Gültig bis', type: 'date', req: true }],
+  { k: 'qty', label: 'Menge (optional)', ph: 'z. B. 2 Packungen' },
+];
+// Prospekt kommt sonntags: Angebote gelten meist Mo–Sa der neuen Woche
+function offerDefaults() {
+  const from = new Date().getDay() === 0 ? addDays(today(), 1) : today();
+  const until = addDays(from, (6 - parseDay(from).getDay() + 7) % 7);
+  return { offer_from: from, offer_until: until };
+}
+const cleanOffer = v => ({ ...v, shop: v.shop.trim(), offer_price: Number(v.offer_price) > 0 ? v.offer_price : null, offer_from: v.offer_from || null, offer_until: v.offer_until || null });
+const offerErr = e => { if (/offer|shop|column/i.test(e.message || '')) throw new Error('Für Angebote erst supabase/008_angebote.sql in Supabase ausführen.'); throw e; };
+function newOffer(prev = {}) {
+  sheet({
+    title: '🏷️ Angebot eintragen',
+    fields: [...OFFER_FIELDS, { k: 'more', label: 'Danach gleich das nächste (gleicher Laden & Zeitraum)', type: 'checkbox' }],
+    values: { ...offerDefaults(), more: store.get('mm-offer-more') === '1', ...prev },
+    saveLabel: 'Auf die Liste',
+    onSave: async ({ more, ...v }) => {
+      store.set('mm-offer-more', more ? '1' : '0');
+      const n = parseFloat(String(v.qty).replace(',', '.'));
+      await db.insert('shopping_items', { ...cleanOffer(v), offer: true, add_qty: n > 0 ? n : 1, aisle: guessAisle(v.name), created_by: S.me }).catch(offerErr);
+      toast(`🏷️ ${v.name} – Schnäppchen gemerkt!`);
+      if (more) setTimeout(() => newOffer({ shop: v.shop, offer_from: v.offer_from, offer_until: v.offer_until, more: true }), 50);
+    },
+  });
+}
+$('#add-offer').onclick = () => newOffer();
+$('#shop-store').onclick = e => {
+  const c = e.target.closest('[data-store]'); if (!c) return;
+  shopStore = c.dataset.store; store.set('mm-store', shopStore); renderShop();
+};
 $('#f-shop').onsubmit = e => {
   e.preventDefault();
   const v = $('#shop-in').value.trim(); if (!v) return;
@@ -688,9 +756,21 @@ $('#shop').onclick = async e => {
     const done = S.shopping_items.filter(s => s.done);
     return act(async () => { for (const s of done) await db.remove('shopping_items', s.id); });
   }
+  if (e.target.closest('#clear-missed')) {
+    const gone = S.shopping_items.filter(s => !s.done && offerExpired(s));
+    return act(async () => { for (const s of gone) await db.remove('shopping_items', s.id); });
+  }
+  const st = e.target.closest('[data-store]');
+  if (st) { shopStore = 'all'; store.set('mm-store', 'all'); return renderShop(); }
+  const keep = e.target.closest('[data-keep]'); // verpasstes Angebot wird ein normaler Artikel
+  if (keep) return act(() => db.update('shopping_items', keep.dataset.keep, { offer: false, offer_price: null, offer_from: null, offer_until: null }));
   const ed = e.target.closest('[data-edit-item]');
   if (ed) {
     const s = S.shopping_items.find(x => x.id === ed.dataset.editItem);
+    if (s.offer) return sheet({
+      title: '🏷️ Angebot bearbeiten', fields: OFFER_FIELDS, values: { ...s, offer_price: s.offer_price ?? '' },
+      onSave: v => db.update('shopping_items', s.id, cleanOffer(v)), onDelete: () => db.remove('shopping_items', s.id),
+    });
     return sheet({
       title: 'Artikel bearbeiten',
       fields: [{ k: 'name', label: 'Artikel', req: true }, { k: 'qty', label: 'Menge' }, { k: 'aisle', label: 'Gang', type: 'select', options: AISLES.map(a => [a, a]) }],
@@ -1422,7 +1502,7 @@ function showView(v) {
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showView(b.dataset.v); };
 
 /* ============ Los geht's ============ */
-const APP_VERSION = 'v13'; // gleich halten mit VERSION in sw.js
+const APP_VERSION = 'v14'; // gleich halten mit VERSION in sw.js
 $('.foot').textContent = `Die Milzmäuse ${APP_VERSION} · mausgezeichnet mit 🧀 gebaut`;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Kommt eine neue Version, einmal automatisch neu laden, damit alte und neue Dateien nicht gemischt laufen

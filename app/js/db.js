@@ -8,7 +8,7 @@ const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD in lok
 
 // Spiegelt die Spalten-Defaults aus schema.sql (nur für den Demo-Modus nötig)
 const DEFAULTS = {
-  shopping_items: () => ({ qty: '', aisle: 'Sonstiges', add_qty: 1, source: null, done: false, done_at: null }),
+  shopping_items: () => ({ qty: '', aisle: 'Sonstiges', add_qty: 1, source: null, done: false, done_at: null, offer: false, shop: null, offer_price: null, offer_from: null, offer_until: null }),
   stock_items: () => ({ qty: 0, unit: 'Stk.', min_qty: 1, area: 'Vorrat' }),
   notes: () => ({ emoji: '📌', body: '', pinned: false }),
   diary: () => ({ day: today(), emoji: '💛' }),
