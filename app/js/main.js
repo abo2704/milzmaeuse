@@ -60,6 +60,7 @@ function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, on
     const id = 'sf-' + fd.k;
     if (fd.type === 'checkbox') return `<div class="field cb"><input type="checkbox" id="${id}" name="${fd.k}" ${v ? 'checked' : ''}><label for="${id}">${fd.label}</label></div>`;
     if (fd.type === 'select') return `<div class="field"><label for="${id}">${fd.label}</label><select id="${id}" name="${fd.k}">${fd.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></div>`;
+    if (fd.type === 'file') return `<div class="field"><label for="${id}">${fd.label}</label><input id="${id}" name="${fd.k}" type="file" accept="${esc(fd.accept || '')}">${fd.ph ? `<small class="muted">${esc(fd.ph)}</small>` : ''}</div>`;
     if (fd.type === 'textarea') return `<div class="field"><label for="${id}">${fd.label}</label><textarea id="${id}" name="${fd.k}" placeholder="${esc(fd.ph || '')}">${esc(v)}</textarea></div>`;
     return `<div class="field"><label for="${id}">${fd.label}</label><input id="${id}" name="${fd.k}" type="${fd.type === 'number' ? 'text' : fd.type || 'text'}" value="${esc(fd.type === 'number' ? String(v).replace('.', ',') : v)}" ${fd.req ? 'required' : ''} ${fd.type === 'number' ? 'inputmode="decimal" pattern="[0-9]*[.,]?[0-9]*" title="Zahl, z. B. 89,90"' : ''} placeholder="${esc(fd.ph || '')}" ${fd.max ? `maxlength="${fd.max}"` : ''}></div>`;
   };
@@ -73,13 +74,15 @@ function sheet({ title, fields, values = {}, saveLabel = 'Speichern', onSave, on
     const out = {};
     fields.flat().forEach(fd => {
       const el = form.elements[fd.k];
-      let v = fd.type === 'checkbox' ? el.checked : el.value.trim();
+      let v = fd.type === 'checkbox' ? el.checked : fd.type === 'file' ? el.files[0] || null : el.value.trim();
       if (fd.type === 'number') v = v === '' ? 0 : Number(v.replace(',', '.')) || 0;
       if (fd.type === 'select' && v === 'null') v = null;
       if (fd.type === 'select' && fd.num && v !== null) v = Number(v);
       out[fd.k] = v;
     });
+    const btn = form.querySelector('button.pink'); btn.disabled = true; // kein Doppel-Speichern während Uploads
     await act(() => onSave(out));
+    btn.disabled = false;
     dlg.close();
   };
   form.onclick = async e => {
@@ -110,7 +113,7 @@ function infoSheet(title, html, actions = []) {
 /* ============ Laden & Live-Sync ============ */
 async function loadAll() {
   // Tabellen aus späteren Erweiterungen dürfen fehlen, bis das SQL in Supabase ausgeführt wurde
-  const OPTIONAL = ['contracts', 'ideas', 'recipes'];
+  const OPTIONAL = ['contracts', 'ideas', 'recipes', 'vouchers'];
   S.missing = [];
   const safeList = t => db.list(t).catch(e => { if (OPTIONAL.includes(t)) { S.missing.push(t); return []; } throw e; });
   const [hh, mem, ...lists] = await Promise.all([db.household(), db.members(), ...TABLES.map(safeList)]);
@@ -274,7 +277,7 @@ function renderAll() {
   if (!S.household) return;
   $('#greet').textContent = greeting(NAME(S.me));
   $$('#demo-who button').forEach(x => x.classList.toggle('on', x.dataset.who === S.me));
-  renderHeute(); renderTasks(); renderRewards(); renderShop(); renderStock(); renderNotes(); renderContracts(); renderDiary(); renderBaby(); renderSettings(); renderIdeas(); renderRecipes();
+  renderHeute(); renderTasks(); renderRewards(); renderShop(); renderStock(); renderNotes(); renderContracts(); renderVouchers(); renderDiary(); renderBaby(); renderSettings(); renderIdeas(); renderRecipes();
 }
 
 const pointLogs = () => S.task_log.filter(l => l.kind !== 'reward');
@@ -341,6 +344,9 @@ function renderHeute() {
 
   const traps = S.contracts.map(c => [c, contractStatus(c)]).filter(([, s]) => s.kind === 'trap').sort((a, b) => a[1].days - b[1].days);
   $('#trap').innerHTML = traps.length ? `<h2 class="sec">Achtung, Mausefalle! 🪤</h2>` + traps.map(([c, s]) => `<button class="card row" data-contract="${c.id}" style="width:100%;text-align:left;background:var(--red-soft);border:0"><span style="font-size:26px">🪤</span><span class="t" style="white-space:normal"><b style="white-space:normal">${esc(c.name)} schnappt ${s.days <= 0 ? 'heute' : s.days === 1 ? 'morgen' : `in ${s.days} Tagen`} zu</b><small>Kündigen/Wechseln bis ${fmtDate(s.deadline)} – tippen für Wechselhilfe</small></span></button>`).join('') : '';
+
+  const vDue = S.vouchers.filter(v => !v.used_at && vDays(v) !== null && vDays(v) >= 0 && vDays(v) <= VOUCHER_SOON).sort((a, b) => vDays(a) - vDays(b));
+  $('#voucher-due').innerHTML = vDue.length ? `<h2 class="sec">Gutschein-Alarm 🎟️</h2>` + vDue.map(v => { const d = vDays(v); return `<button class="card row" data-voucher="${v.id}" style="width:100%;text-align:left;background:var(--cheese-soft);border:0;margin-bottom:8px"><span style="font-size:26px">⏳</span><span class="t" style="white-space:normal"><b style="white-space:normal">${esc(v.title)}${v.value ? ' (' + euro(Number(v.value)) + ')' : ''} verfällt ${d === 0 ? 'heute' : d === 1 ? 'morgen' : `in ${d} Tagen`}</b><small>${v.place ? '🗄️ ' + esc(v.place) + ' · ' : ''}schnell einlösen, bevor die Mäuse weg sind!</small></span></button>`; }).join('') : '';
 
   const mem = [[addDays(td, -365), 'Heute vor einem Jahr'], [addDays(td, -30), 'Heute vor einem Monat'], [addDays(td, -7), 'Heute vor einer Woche']]
     .map(([d, l]) => [S.diary.find(x => x.day === d), l]).find(([x]) => x);
@@ -862,6 +868,119 @@ document.addEventListener('click', e => {
   const ct = S.contracts.find(x => x.id === c.dataset.contract); if (ct) showContract(ct);
 });
 
+/* ---------- Gutscheine ---------- */
+const vDays = v => v.valid_until ? daysBetween(today(), v.valid_until) : null;
+const VOUCHER_SOON = 30; // Tage vor Ablauf: rot + Hinweis auf „Heute“
+function voucherTag(v) {
+  if (v.used_at) return ['', `eingelöst ${fmtDay(v.used_at)}`];
+  const d = vDays(v);
+  if (d === null) return ['green', 'ohne Ablaufdatum'];
+  if (d < 0) return ['', 'abgelaufen'];
+  if (d === 0) return ['red', 'nur noch heute!'];
+  if (d <= VOUCHER_SOON) return ['red', `noch ${d} ${d === 1 ? 'Tag' : 'Tage'}`];
+  if (d <= 90) return ['cheese', `bis ${fmtDate(v.valid_until)}`];
+  return ['green', `bis ${fmtDate(v.valid_until)}`];
+}
+let vFilter = 'open';
+function renderVouchers() {
+  if (S.missing?.includes('vouchers')) {
+    $('#voucher-sum').outerHTML = `<div id="voucher-sum">${needSql('007_gutscheine.sql')}</div>`;
+    $('#vouchers').innerHTML = ''; $('#v-chips').hidden = true; $('#add-voucher').hidden = true; return;
+  }
+  $('#v-chips').hidden = false; $('#add-voucher').hidden = false;
+  const open = S.vouchers.filter(v => !v.used_at && (vDays(v) ?? 0) >= 0);
+  const sum = open.reduce((a, v) => a + (Number(v.value) || 0), 0);
+  const soon = open.filter(v => vDays(v) !== null && vDays(v) <= VOUCHER_SOON).length;
+  $('#voucher-sum').innerHTML = `<div class="row"><span class="t"><b>${open.length} ${open.length === 1 ? 'Gutschein' : 'Gutscheine'} im Mäusenest</b><small>${soon ? `⏳ ${soon} ${soon === 1 ? 'läuft' : 'laufen'} bald ab` : 'Nichts läuft in den nächsten 30 Tagen ab'}</small></span>${sum ? `<b style="font-size:20px">${euro(sum)}</b>` : ''}</div>`;
+  const list = (vFilter === 'open' ? S.vouchers.filter(v => !v.used_at) : S.vouchers.filter(v => v.used_at))
+    .sort(vFilter === 'open'
+      ? (a, b) => (vDays(a) ?? 1e9) - (vDays(b) ?? 1e9) || a.title.localeCompare(b.title)
+      : (a, b) => b.used_at.localeCompare(a.used_at));
+  $('#vouchers').innerHTML = list.map(v => {
+    const [cls, txt] = voucherTag(v);
+    const sub = [v.shop, v.value ? euro(Number(v.value)) : '', v.place ? '🗄️ ' + v.place : '', v.file_path ? '📎 Anhang' : '', v.owner !== 'g' ? OWNER[v.owner] : ''].filter(Boolean).map(esc).join(' · ');
+    return `<div class="contract" data-voucher="${v.id}" style="cursor:pointer${vDays(v) < 0 && !v.used_at ? ';opacity:.6' : ''}"><span style="font-size:24px;width:32px;text-align:center">${v.used_at ? '✅' : '🎟️'}</span><div class="t"><b>${esc(v.title)}</b><small>${sub || 'tippen für Details'}</small></div><span class="tag ${cls}">${esc(txt)}</span></div>`;
+  }).join('') || `<p class="empty">${empty(vFilter === 'open' ? 'vouchers' : 'vouchersUsed')}</p>`;
+}
+function voucherFields(v = {}) {
+  return [
+    { k: 'title', label: 'Was für ein Gutschein?', req: true, ph: 'z. B. Thalia-Gutschein von Oma' },
+    [{ k: 'shop', label: 'Gültig bei', ph: 'z. B. Thalia, online + Filiale' },
+     { k: 'value', label: 'Wert € (optional)', type: 'number' }],
+    [{ k: 'valid_until', label: 'Gültig bis (optional)', type: 'date' },
+     { k: 'owner', label: 'Für wen?', type: 'select', options: Object.entries(OWNER) }],
+    { k: 'place', label: 'Liegt wo? (optional)', ph: 'z. B. Schublade Flur, Ordner „Wichtiges“' },
+    { k: 'code', label: 'Code / PIN (optional, bei digitalen Gutscheinen)' },
+    { k: 'file', label: v.file_path ? `📎 Anhang ersetzen (jetzt: ${v.file_name || 'Datei'})` : '📎 Anhang (optional)', type: 'file', accept: 'application/pdf,image/*', ph: 'PDF oder Foto, max. 10 MB – sehen beide Mäuse' },
+    ...(v.file_path ? [{ k: 'drop_file', label: 'Anhang löschen', type: 'checkbox' }] : []),
+    { k: 'note', label: 'Notiz', type: 'textarea', ph: 'z. B. Restwert nach Teil-Einlösung, nur im Laden …' },
+  ];
+}
+// Datei hochladen, Felder aufräumen. Alter Anhang wird erst nach erfolgreichem Speichern gelöscht.
+async function voucherRow(v, old = {}) {
+  const { file, drop_file, ...row } = v;
+  row.value = Number(row.value) > 0 ? row.value : null;
+  row.valid_until = row.valid_until || null;
+  let stale = null;
+  if (file) {
+    toast('📎 Anhang wird hochgeladen …', 20000);
+    row.file_path = await db.uploadFile(file, S.household.id);
+    row.file_name = file.name;
+    stale = old.file_path || null;
+  } else if (drop_file) { row.file_path = null; row.file_name = null; stale = old.file_path || null; }
+  return [row, stale];
+}
+function newVoucher() {
+  sheet({ title: '🎟️ Neuer Gutschein', fields: voucherFields(), values: { owner: 'g' }, saveLabel: 'Ab ins Mäusenest',
+    onSave: async v => {
+      const [row] = await voucherRow(v);
+      await db.insert('vouchers', { ...row, created_by: S.me });
+      toast('🎟️ Gutschein verstaut – mausgezeichnet!');
+    } });
+}
+function editVoucher(x) {
+  sheet({ title: 'Gutschein bearbeiten', fields: voucherFields(x), values: { ...x, value: x.value ?? '' },
+    onSave: async v => {
+      const [row, stale] = await voucherRow(v, x);
+      await db.update('vouchers', x.id, row);
+      if (stale) await db.removeFile(stale).catch(console.error);
+      toast('Gespeichert 🐾');
+    },
+    onDelete: async () => {
+      await db.remove('vouchers', x.id);
+      if (x.file_path) await db.removeFile(x.file_path).catch(console.error);
+    } });
+}
+async function showVoucher(x) {
+  // Link vorher holen: Ein echter <a>-Link öffnet auch im iPhone-Homescreen-Modus zuverlässig
+  let url = null;
+  if (x.file_path) url = await act(() => db.fileUrl(x.file_path));
+  const [cls, txt] = voucherTag(x);
+  const row = (k, v) => v ? `<div class="row" style="justify-content:space-between;gap:12px"><span class="muted">${k}</span><b style="text-align:right;white-space:normal">${v}</b></div>` : '';
+  infoSheet(`🎟️ ${esc(x.title)}`,
+    `<span class="tag ${cls}" style="align-self:flex-start">${esc(txt)}</span>`
+    + row('Gültig bei', esc(x.shop)) + row('Wert', x.value ? euro(Number(x.value)) : '')
+    + row('Gültig bis', x.valid_until ? fmtDate(x.valid_until) : '') + row('Liegt', esc(x.place))
+    + row('Für', x.owner !== 'g' ? OWNER[x.owner] : '') + row('Code', x.code ? `<code>${esc(x.code)}</code>` : '')
+    + (x.file_path ? (url ? `<a class="btn soft" href="${esc(url)}" target="_blank" rel="noopener">📎 ${esc(x.file_name || 'Anhang')} öffnen</a>` : '<p class="small muted">📎 Anhang konnte gerade nicht geladen werden.</p>') : '')
+    + (x.note ? `<pre>${esc(x.note)}</pre>` : '')
+    + `<p class="small muted">Eingetragen von ${esc(NAME(x.created_by))}</p>`,
+    [...(x.code ? [{ label: '📋 Code', onClick: async () => { await navigator.clipboard.writeText(x.code); toast('Code kopiert 📋'); } }] : []),
+     x.used_at
+       ? { label: '↩️ Doch nicht', onClick: async () => { await db.update('vouchers', x.id, { used_at: null }); $('#sheet').close(); } }
+       : { label: '✅ Eingelöst', cls: 'pink', onClick: async () => { await db.update('vouchers', x.id, { used_at: today() }); $('#sheet').close(); toast(daily(['Eingelöst! Geschenkte Mäuse sind die besten Mäuse 🐭💶', 'Eingelöst – das war ein mausgezeichneter Deal 🎟️'], x.id)); } },
+     { label: '✏️', onClick: () => editVoucher(x) }]);
+}
+$('#add-voucher').onclick = () => newVoucher();
+$('#v-chips').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c) return; vFilter = c.dataset.f;
+  $$('#v-chips .chip').forEach(x => x.classList.toggle('on', x === c)); renderVouchers();
+};
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-voucher]'); if (!c) return;
+  const v = S.vouchers.find(x => x.id === c.dataset.voucher); if (v) showVoucher(v);
+});
+
 /* ---------- Mauseloch-Reiter ---------- */
 function showMPane(m) {
   $$('#m-tabs .chip').forEach(x => x.classList.toggle('on', x.dataset.m === m));
@@ -1303,7 +1422,7 @@ function showView(v) {
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showView(b.dataset.v); };
 
 /* ============ Los geht's ============ */
-const APP_VERSION = 'v12'; // gleich halten mit VERSION in sw.js
+const APP_VERSION = 'v13'; // gleich halten mit VERSION in sw.js
 $('.foot').textContent = `Die Milzmäuse ${APP_VERSION} · mausgezeichnet mit 🧀 gebaut`;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Kommt eine neue Version, einmal automatisch neu laden, damit alte und neue Dateien nicht gemischt laufen

@@ -1,7 +1,7 @@
 // Datenschicht: dieselbe Schnittstelle für Supabase (echt) und Demo-Modus (localStorage).
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
 
-export const TABLES = ['shopping_items', 'stock_items', 'notes', 'diary', 'tasks', 'task_log', 'rewards', 'baby_todos', 'contracts', 'ideas', 'recipes'];
+export const TABLES = ['shopping_items', 'stock_items', 'notes', 'diary', 'tasks', 'task_log', 'rewards', 'baby_todos', 'contracts', 'ideas', 'recipes', 'vouchers'];
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY || new URLSearchParams(location.search).has('demo');
 
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD in lokaler Zeit
@@ -19,7 +19,12 @@ const DEFAULTS = {
   ideas: () => ({ category: 'wohnung', body: '', link: '', status: 'idee', paws: [], done_at: null }),
   recipes: () => ({ source_url: '', image: '', servings: 2, ingredients: [], note: '', cooked_count: 0, last_cooked: null, plan_week: null, plan_day: null, plan_cook: null, plan_done: false }),
   contracts: () => ({ category: 'sonstiges', provider: '', owner: 'g', cost: 0, billing: 'monat', end_date: null, notice_months: 1, renewal_months: 0, remind_weeks: 6, price_until: null, customer_no: '', note: '' }),
+  vouchers: () => ({ shop: '', value: null, valid_until: null, place: '', code: '', owner: 'g', note: '', file_path: null, file_name: null, used_at: null }),
 };
+
+// Dateiname für den Speicher: nur harmlose Zeichen, Umlaute bleiben lesbar umschrieben
+const safeName = n => n.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[^\w.-]+/g, '_').slice(-80);
+const BUCKET = 'gutscheine';
 
 export async function createDb() {
   return DEMO ? demoDb() : supaDb();
@@ -61,6 +66,19 @@ async function supaDb() {
       }
       return data;
     },
+    // Anhänge (Gutscheine): privat im Bucket, Ordner = Haushalt (sonst greift die Speicher-Regel nicht)
+    async uploadFile(file, householdId) {
+      const path = `${householdId}/${crypto.randomUUID()}-${safeName(file.name)}`;
+      const { error } = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || undefined });
+      if (error) {
+        if (/bucket not found/i.test(error.message)) throw new Error('Der Speicher „gutscheine“ fehlt – bitte supabase/007_gutscheine.sql ausführen.');
+        if (/exceeded|too large|size/i.test(error.message)) throw new Error('Die Datei ist zu groß (max. 10 MB).');
+        throw error;
+      }
+      return path;
+    },
+    async fileUrl(path) { return ok(await sb.storage.from(BUCKET).createSignedUrl(path, 3600)).signedUrl; },
+    async removeFile(path) { if (path) await sb.storage.from(BUCKET).remove([path]); },
     onChange(cb, skip = []) {
       const ch = sb.channel('milzmaeuse');
       [...TABLES, 'households', 'members'].filter(t => !skip.includes(t)).forEach(t =>
@@ -81,6 +99,8 @@ function demoDb() {
   const emit = (t, p) => setTimeout(() => listeners.forEach(f => f(t, p)), 0);
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now());
   const rows = t => (st.tables[t] ||= []);
+  const FILES = 'mm-demo-files';
+  const demoFiles = () => { try { return JSON.parse(localStorage.getItem(FILES)) || {}; } catch { return {}; } };
 
   const api = {
     demo: true,
@@ -111,6 +131,20 @@ function demoDb() {
     },
     async remove(t, id) { st.tables[t] = rows(t).filter(x => x.id !== id); save(); emit(t, { eventType: 'DELETE', old: { id } }); },
     onChange(cb) { listeners.push(cb); },
+    // Demo: Anhänge als Data-URL in einem eigenen Speicherplatz (Browser-Grenze ~5 MB insgesamt)
+    async uploadFile(file) {
+      if (file.size > 2e6) throw new Error('Im Demo-Modus gehen nur Dateien bis 2 MB.');
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+      const path = `demo/${uid()}-${safeName(file.name)}`, files = demoFiles();
+      files[path] = data;
+      try { localStorage.setItem(FILES, JSON.stringify(files)); } catch { throw new Error('Kein Platz mehr im Demo-Speicher.'); }
+      return path;
+    },
+    async fileUrl(path) {
+      const data = demoFiles()[path]; if (!data) throw new Error('Anhang nicht gefunden.');
+      return URL.createObjectURL(await (await fetch(data)).blob());
+    },
+    async removeFile(path) { const f = demoFiles(); delete f[path]; try { localStorage.setItem(FILES, JSON.stringify(f)); } catch { /* egal */ } },
     // Demo: kein Server → immer das Beispielrezept
     async importRecipe() { const { DEMO_RECIPE } = await import('./recipes.js'); return { ...DEMO_RECIPE, source: 'kptncook.com (Demo)' }; },
     // nur Demo: zwischen Püßmaus und Müßmaus wechseln
