@@ -35,6 +35,7 @@ export const EMPTY = {
   rewards: ['Noch keine Belohnungen. Wofür nagt ihr denn so fleißig? 🧀'],
   contracts: ['Noch keine Verträge. Oben antippen und loslegen. Hier geht es um eure Mäuse! 💶'],
   vouchers: ['Die Schatzkiste ist leer. Geschenkte Gutscheine hier verstauen, damit keiner im Mauseloch verschwindet. 🎟️', 'Noch keine Gutscheine. Wer einen geschenkt bekommt: oben auf „+ Neu“, dann ist er mäusesicher verwahrt. 🐭'],
+  trips: ['Keine Reise in Sicht. Wenn’s losgeht: „+ Reise“, Bausteine antippen, fertig ist die Packliste. 🧳', 'Die Koffermaus macht gerade Pause. Nächste Reise oben anlegen! 🐭'],
   vouchersUsed: ['Noch nichts eingelöst. Die Mäuse sparen wohl noch. 🧀'],
   ideas: ['Noch keine offenen Ideen. Was wolltet ihr schon immer mal machen? 💡', 'Die Pinnwand ist leer. Zeit für ein paar Mausideen! 💡', 'Keine Ideen? Ach du dickes Mäuschen! Pinnt was an. 📌'],
   plan: ['Noch nichts angepinnt. Was kommt diese Woche auf den Mäusetisch? 🍽️', 'Die Wochenkarte ist leer. Rezept antippen und „📌 Planen“ wählen.', 'Leere Karte, hungrige Mäuse. Zeit fürs Anpinnen! 📌'],

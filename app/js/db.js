@@ -1,7 +1,7 @@
 // Datenschicht: dieselbe Schnittstelle für Supabase (echt) und Demo-Modus (localStorage).
 import { SUPABASE_URL, SUPABASE_KEY } from '../config.js';
 
-export const TABLES = ['shopping_items', 'stock_items', 'notes', 'diary', 'tasks', 'task_log', 'rewards', 'baby_todos', 'contracts', 'ideas', 'recipes', 'vouchers'];
+export const TABLES = ['shopping_items', 'stock_items', 'notes', 'diary', 'tasks', 'task_log', 'rewards', 'baby_todos', 'contracts', 'ideas', 'recipes', 'vouchers', 'pack_modules', 'pack_items', 'trips', 'trip_items'];
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY || new URLSearchParams(location.search).has('demo');
 
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD in lokaler Zeit
@@ -20,6 +20,10 @@ const DEFAULTS = {
   recipes: () => ({ source_url: '', image: '', servings: 2, ingredients: [], note: '', cooked_count: 0, last_cooked: null, plan_week: null, plan_day: null, plan_cook: null, plan_done: false }),
   contracts: () => ({ category: 'sonstiges', provider: '', owner: 'g', cost: 0, billing: 'monat', end_date: null, notice_months: 1, renewal_months: 0, remind_weeks: 6, price_until: null, customer_no: '', note: '' }),
   vouchers: () => ({ shop: '', value: null, valid_until: null, place: '', code: '', owner: 'g', note: '', file_path: null, file_name: null, used_at: null }),
+  pack_modules: () => ({ emoji: '🧳', sort: 0 }),
+  pack_items: () => ({ owner: 'e', cat: 'Sonstiges', qty: 1, per_night: false }),
+  trips: () => ({ start_date: null, end_date: null, who: 'b', modules: [], packed_at: null, reviewed: false }),
+  trip_items: () => ({ module_id: null, owner: 'g', cat: 'Sonstiges', qty: 1, per_night: false, packed: false, packed_by: null }),
 };
 
 // Dateiname für den Speicher: nur harmlose Zeichen, Umlaute bleiben lesbar umschrieben

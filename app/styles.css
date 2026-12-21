@@ -147,6 +147,11 @@ button.stat{cursor:pointer;width:100%}
 .item .check{width:26px;height:26px;border-radius:9px}
 .item .t b{font-size:15px}
 .item.done .t b{text-decoration:line-through;color:var(--muted)}
+.pbar{height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden;margin:10px 0 6px}
+.pbar i{display:block;height:100%;background:var(--green);border-radius:999px;transition:width .4s}
+.card.trip{cursor:pointer;margin-bottom:8px;display:block}
+.pk-sel{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:14px;padding:0 8px;font-weight:800;font-size:15px;max-width:42%}
+#pk-review + .pk-sel{width:100%;max-width:none;padding:10px;margin-top:8px}
 .item.offer{box-shadow:inset 4px 0 0 var(--cheese)}
 .item.later{opacity:.6}
 .offer-meta{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none;max-width:45%}

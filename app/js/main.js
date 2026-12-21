@@ -1,6 +1,7 @@
 import { createDb, DEMO, TABLES } from './db.js';
 import { SEED, DISHES, CHAINS } from './seed.js';
 import { parseLine, checkAgainstStock, matchesStock, fmtQty, estimate, pregnancyWarnings, splitLines, findUrl } from './recipes.js';
+import { PACK_SEED, PACK_CATS, PACK_OWNERS, WHO, guessPackCat, nights, buildTripItems } from './pack.js';
 import { CATS, QUICK, monthly, contractStatus, statusTag, fmtDate, contractIcs, HELP, letter } from './contracts.js';
 import { PRAISE, PRAISE_BIG, PRAISE_TEAM, PARTNER, PARTNER_TEAM, OVERDUE, EMPTY, TOAST, AWAY, GOAL_REACHED, GOAL_REDEEMED, pick, daily, greeting, fill, levelOf, AISLES, guessAisle } from './texts.js';
 const empty = (k, salt = '') => daily(EMPTY[k], k + salt); // Leertext: täglich wechselnd, flackert nicht
@@ -113,7 +114,7 @@ function infoSheet(title, html, actions = []) {
 /* ============ Laden & Live-Sync ============ */
 async function loadAll() {
   // Tabellen aus späteren Erweiterungen dürfen fehlen, bis das SQL in Supabase ausgeführt wurde
-  const OPTIONAL = ['contracts', 'ideas', 'recipes', 'vouchers'];
+  const OPTIONAL = ['contracts', 'ideas', 'recipes', 'vouchers', 'pack_modules', 'pack_items', 'trips', 'trip_items'];
   S.missing = [];
   const safeList = t => db.list(t).catch(e => { if (OPTIONAL.includes(t)) { S.missing.push(t); return []; } throw e; });
   const [hh, mem, ...lists] = await Promise.all([db.household(), db.members(), ...TABLES.map(safeList)]);
@@ -277,7 +278,7 @@ function renderAll() {
   if (!S.household) return;
   $('#greet').textContent = greeting(NAME(S.me));
   $$('#demo-who button').forEach(x => x.classList.toggle('on', x.dataset.who === S.me));
-  renderHeute(); renderTasks(); renderRewards(); renderShop(); renderStock(); renderNotes(); renderContracts(); renderVouchers(); renderDiary(); renderBaby(); renderSettings(); renderIdeas(); renderRecipes();
+  renderHeute(); renderTasks(); renderRewards(); renderShop(); renderStock(); renderNotes(); renderContracts(); renderVouchers(); renderPack(); renderDiary(); renderBaby(); renderSettings(); renderIdeas(); renderRecipes();
 }
 
 const pointLogs = () => S.task_log.filter(l => l.kind !== 'reward');
@@ -349,6 +350,11 @@ function renderHeute() {
 
   const vDue = S.vouchers.filter(v => !v.used_at && vDays(v) !== null && vDays(v) >= 0 && vDays(v) <= VOUCHER_SOON).sort((a, b) => vDays(a) - vDays(b));
   $('#voucher-due').innerHTML = vDue.length ? `<h2 class="sec">Gutschein-Alarm 🎟️</h2>` + vDue.map(v => { const d = vDays(v); return `<button class="card row" data-voucher="${v.id}" style="width:100%;text-align:left;background:var(--cheese-soft);border:0;margin-bottom:8px"><span style="font-size:26px">⏳</span><span class="t" style="white-space:normal"><b style="white-space:normal">${esc(v.title)}${v.value ? ' (' + euro(Number(v.value)) + ')' : ''} verfällt ${d === 0 ? 'heute' : d === 1 ? 'morgen' : `in ${d} Tagen`}</b><small>${v.place ? '🗄️ ' + esc(v.place) + ' · ' : ''}schnell einlösen, bevor die Mäuse weg sind!</small></span></button>`; }).join('') : '';
+
+  // Reise in den nächsten 3 Tagen und noch nicht fertig gepackt
+  const soonTrips = S.trips.filter(t => t.start_date && daysBetween(td, t.start_date) >= 0 && daysBetween(td, t.start_date) <= 3)
+    .map(t => [t, tripItems(t.id)]).filter(([, it]) => !it.length || packedOf(it) < it.length);
+  $('#trip-soon').innerHTML = soonTrips.map(([t, it]) => { const d = daysBetween(td, t.start_date); return `<button class="card row" data-trip-go="${t.id}" style="width:100%;text-align:left;margin-top:8px"><span style="font-size:26px">🧳</span><span class="t" style="white-space:normal"><b style="white-space:normal">${esc(t.name)} ${d === 0 ? 'heute' : d === 1 ? 'morgen' : `in ${d} Tagen`}</b><small>${packedOf(it)}/${it.length} eingepackt · ${esc(WHO[t.who])} – tippen zum Packen</small></span><span class="muted">›</span></button>`; }).join('');
 
   const mem = [[addDays(td, -365), 'Heute vor einem Jahr'], [addDays(td, -30), 'Heute vor einem Monat'], [addDays(td, -7), 'Heute vor einer Woche']]
     .map(([d, l]) => [S.diary.find(x => x.day === d), l]).find(([x]) => x);
@@ -1061,6 +1067,245 @@ document.addEventListener('click', e => {
   const v = S.vouchers.find(x => x.id === c.dataset.voucher); if (v) showVoucher(v);
 });
 
+/* ---------- Packlisten ---------- */
+const PACK_TABLES = ['pack_modules', 'pack_items', 'trips', 'trip_items'];
+let packView = { kind: 'list' }, packFilter = 'all';
+const tripItems = id => S.trip_items.filter(i => i.trip_id === id);
+const packedOf = list => list.filter(i => i.packed).length;
+const modOrder = () => [...S.pack_modules].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+const AV = { g: ['z', '👫'], p: ['p', 'P'], m: ['m', 'M'] };
+const avatar = o => `<span class="av ${AV[o][0]}">${AV[o][1]}</span>`;
+const pbar = (a, n) => `<div class="pbar"><i style="width:${n ? Math.round(a / n * 100) : 0}%"></i></div>`;
+function tripWhen(t) {
+  const n = nights(t);
+  if (!t.start_date) return WHO[t.who];
+  return `${fmtDay(t.start_date)}${t.end_date && t.end_date !== t.start_date ? ' – ' + fmtDay(t.end_date) : ''}${n ? ` · ${n} ${n === 1 ? 'Nacht' : 'Nächte'}` : ''} · ${WHO[t.who]}`;
+}
+function tripCard(t, past = false) {
+  const it = tripItems(t.id), a = packedOf(it);
+  const d = t.start_date ? daysBetween(today(), t.start_date) : null;
+  const soon = d === null || past ? '' : d < 0 ? 'unterwegs 🐾' : d === 0 ? 'heute geht’s los!' : d === 1 ? 'morgen' : `in ${d} Tagen`;
+  return `<div class="card trip" data-pk-trip="${t.id}" role="button" tabindex="0"><div class="row" style="justify-content:space-between;gap:8px"><span class="t"><b>${esc(t.name)}</b><small>${esc(tripWhen(t))}</small></span>${past ? `<button class="chip" data-pk-copy="${t.id}" style="flex:none">🔁 Wie letztes Mal</button>` : `<span class="small muted" style="font-weight:800;flex:none">${soon}</span>`}</div>${past ? '' : `${pbar(a, it.length)}<small class="muted" style="font-weight:800">${a === it.length && it.length ? '✅ Alles eingepackt' : `${a}/${it.length} eingepackt`}</small>`}</div>`;
+}
+function renderPack() {
+  const el = $('#pack');
+  if (PACK_TABLES.some(t => S.missing?.includes(t))) { el.innerHTML = needSql('009_packlisten.sql'); return; }
+  if (packView.kind === 'trip' && !S.trips.some(t => t.id === packView.id)) packView = { kind: 'list' };
+  if (packView.kind === 'module' && !S.pack_modules.some(m => m.id === packView.id)) packView = { kind: 'list' };
+  el.innerHTML = packView.kind === 'trip' ? packTripHtml(S.trips.find(t => t.id === packView.id))
+    : packView.kind === 'module' ? packModuleHtml(S.pack_modules.find(m => m.id === packView.id)) : packListHtml();
+}
+function packListHtml() {
+  const td = today();
+  const upcoming = S.trips.filter(t => !t.end_date || t.end_date >= td).sort((a, b) => (a.start_date || '9').localeCompare(b.start_date || '9'));
+  const past = S.trips.filter(t => t.end_date && t.end_date < td).sort((a, b) => b.end_date.localeCompare(a.end_date));
+  const mods = modOrder();
+  return `<h2 class="sec">Reisen 🧳 <span class="r"><button data-pk="new-trip">+ Reise</button></span></h2>`
+    + (upcoming.length ? upcoming.map(t => tripCard(t)).join('') : `<p class="empty">${empty('trips')}</p>`)
+    + (past.length ? `<details class="card" style="margin-top:10px"><summary style="font-weight:800;cursor:pointer">Vergangene Reisen (${past.length})</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">${past.map(t => tripCard(t, true)).join('')}</div></details>` : '')
+    + `<h2 class="sec">Pack-Bausteine <span class="r"><button data-pk="new-mod">+ Baustein</button></span></h2>`
+    + (mods.length ? `<div class="card flush">${mods.map(m => { const n = S.pack_items.filter(i => i.module_id === m.id).length; return `<div class="item" data-pk-mod="${m.id}" style="cursor:pointer"><span style="font-size:22px;width:28px;text-align:center">${esc(m.emoji)}</span><div class="t"><b>${esc(m.name)}</b><small>${n} ${n === 1 ? 'Sache' : 'Sachen'}</small></div><span class="muted">›</span></div>`; }).join('')}</div>`
+      : `<div class="card"><p class="small" style="font-weight:700;margin-bottom:10px">Bausteine sind wiederverwendbare Teillisten (Basis, Übernachtung, Strand, Heimat, Kliniktasche …). Pro Reise kombiniert ihr sie.</p><button class="btn pink" data-pk="seed">🧳 Start-Bausteine einrichten</button></div>`)
+    + `<p class="small muted" style="margin:14px 4px">„Jede Maus“ = jede mitreisende Maus bekommt eins. „Einmal gemeinsam“ = nur einmal für alle. „Pro Nacht“ rechnet die Menge nach der Reisedauer aus.</p>`;
+}
+function packRow(i, trip) {
+  const extra = !i.module_id;
+  const sub = [i.qty > 1 ? `${i.qty}×` : '', extra ? 'nur diesmal' : ''].filter(Boolean).join(' · ');
+  return `<div class="item ${i.packed ? 'done' : ''}" data-pk-item="${i.id}"><button class="check" aria-label="${esc(i.name)} abhaken">${tick}</button><div class="t"><b>${esc(i.name)}</b>${sub || extra ? `<small>${sub}${extra ? ` · <button class="link" data-pk-adopt="${i.id}">→ in Baustein</button>` : ''}</small>` : ''}</div>${i.packed ? '' : `<button class="mini" data-pk-buy="${i.id}" aria-label="Auf die Einkaufsliste">🛒</button>`}${trip.who === 'b' ? avatar(i.owner) : ''}<button class="more" data-pk-edit="${i.id}" aria-label="Bearbeiten">⋯</button></div>`;
+}
+function packTripHtml(t) {
+  const all = tripItems(t.id), a = packedOf(all);
+  const owners = t.who === 'b' ? ['g', 'p', 'm'].filter(o => all.some(i => i.owner === o)) : [];
+  if (packFilter !== 'all' && !owners.includes(packFilter)) packFilter = 'all';
+  const list = all.filter(i => packFilter === 'all' || i.owner === packFilter);
+  const label = { g: '👫 Gemeinsam', p: '🐭 Püß', m: '🐭 Müß' };
+  const cats = PACK_CATS.filter(c => list.some(i => i.cat === c)).concat([...new Set(list.map(i => i.cat))].filter(c => !PACK_CATS.includes(c)));
+  const review = t.end_date && t.end_date < today() && !t.reviewed;
+  const mods = modOrder();
+  return `<button class="link" data-pk="back" style="margin:4px 0 6px">‹ Alle Reisen</button>
+    <h2 class="sec" style="margin-top:4px">${esc(t.name)} <span class="r"><button data-pk="edit-trip">✏️ Ändern</button></span></h2>
+    <div class="card"><small class="muted" style="font-weight:800">${esc(tripWhen(t))}</small>${pbar(a, all.length)}<b>${a === all.length && all.length ? '✅ Alles eingepackt – mausgezeichnet!' : `${a} von ${all.length} eingepackt`}</b></div>`
+    + (review ? `<div class="card" style="margin-top:10px;background:var(--cheese-soft);border:0"><b>Wie war’s? Was hat gefehlt? 🤔</b><p class="small" style="margin:4px 0 10px;font-weight:700">Kommt dauerhaft in einen Baustein, damit es nächstes Mal dabei ist.</p><form class="add" id="pk-review" autocomplete="off"><input name="name" placeholder="z. B. Adapter, Regenschirm" aria-label="Was hat gefehlt?"><button aria-label="Merken">+</button></form>${mods.length ? `<select name="mod" form="pk-review" class="pk-sel" aria-label="Baustein">${mods.map(m => `<option value="${m.id}">${esc(m.emoji)} ${esc(m.name)}</option>`).join('')}</select>` : ''}<button class="btn soft" data-pk="reviewed" style="margin-top:10px">Rückblick fertig 👍</button></div>` : '')
+    + (owners.length > 1 ? `<div class="chips" style="margin-top:12px"><button class="chip ${packFilter === 'all' ? 'on' : ''}" data-pk-f="all">Alle ${a}/${all.length}</button>${owners.map(o => { const l = all.filter(i => i.owner === o); return `<button class="chip ${packFilter === o ? 'on' : ''}" data-pk-f="${o}">${label[o]} ${packedOf(l)}/${l.length}</button>`; }).join('')}</div>` : '')
+    + `<form class="add" id="pk-add" autocomplete="off" style="margin-top:12px"><input name="name" placeholder="Noch was? z. B. Adapter" aria-label="Sache hinzufügen" enterkeyhint="done">${t.who === 'b' ? `<select name="owner" class="pk-sel" aria-label="Für wen">${['g', 'p', 'm'].map(o => `<option value="${o}" ${o === (packFilter === 'all' ? 'g' : packFilter) ? 'selected' : ''}>${{ g: '👫', p: 'Püß', m: 'Müß' }[o]}</option>`).join('')}</select>` : ''}<button aria-label="Hinzufügen">+</button></form>`
+    + (cats.length ? cats.map(c => `<div class="aisle">${c === 'Vor der Abfahrt' ? '🚪 ' : ''}${esc(c)}</div><div class="card flush">${list.filter(i => i.cat === c).sort((x, y) => x.packed - y.packed || x.name.localeCompare(y.name)).map(i => packRow(i, t)).join('')}</div>`).join('') : `<p class="empty">Noch nichts auf der Liste. Oben eintippen oder über „✏️ Ändern“ Bausteine wählen.</p>`)
+    + `<p class="small muted" style="margin:14px 4px">🛒 setzt eine Sache auf die Einkaufsliste (z. B. leere Sonnencreme).</p>`;
+}
+function packModuleHtml(m) {
+  const items = S.pack_items.filter(i => i.module_id === m.id);
+  const cats = PACK_CATS.filter(c => items.some(i => i.cat === c)).concat([...new Set(items.map(i => i.cat))].filter(c => !PACK_CATS.includes(c)));
+  const own = { e: 'jede Maus', g: 'einmal gemeinsam', p: 'nur Püß', m: 'nur Müß' };
+  return `<button class="link" data-pk="back" style="margin:4px 0 6px">‹ Zurück</button>
+    <h2 class="sec" style="margin-top:4px">${esc(m.emoji)} ${esc(m.name)} <span class="r"><button data-pk="edit-mod">✏️</button></span></h2>
+    <form class="add" id="pk-madd" autocomplete="off"><input name="name" placeholder="Neue Sache, z. B. Adapter" aria-label="Sache hinzufügen" enterkeyhint="done"><select name="owner" class="pk-sel" aria-label="Für wen">${Object.entries({ e: 'Jede', g: '👫', p: 'Püß', m: 'Müß' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><button aria-label="Hinzufügen">+</button></form>`
+    + (items.length ? cats.map(c => `<div class="aisle">${esc(c)}</div><div class="card flush">${items.filter(i => i.cat === c).sort((x, y) => x.name.localeCompare(y.name)).map(i => `<div class="item" data-pk-pi="${i.id}" style="cursor:pointer"><div class="t" style="margin-left:6px"><b>${esc(i.name)}</b><small>${own[i.owner]}${i.per_night ? ` · ${i.qty > 1 ? i.qty + '× ' : ''}pro Nacht (+1)` : i.qty > 1 ? ` · ${i.qty}×` : ''}</small></div><span class="muted">⋯</span></div>`).join('')}</div>`).join('') : `<p class="empty">Noch leer. Oben die erste Sache eintragen.</p>`);
+}
+// Reise anlegen/ändern: Bausteine als Häkchen
+function tripSheet(t = null, copyFrom = null) {
+  const src = t || copyFrom || {};
+  const mods = modOrder();
+  const chosen = new Set(src.modules || mods.filter(m => /^(Basis|Übernachtung)$/.test(m.name)).map(m => m.id));
+  const modFields = mods.map(m => ({ k: 'mod_' + m.id, label: `${m.emoji} ${m.name}`, type: 'checkbox' }));
+  const pairs = []; for (let i = 0; i < modFields.length; i += 2) pairs.push(modFields.slice(i, i + 2));
+  const values = { name: src.name || '', who: src.who || 'b', start_date: t?.start_date || '', end_date: t?.end_date || '' };
+  mods.forEach(m => (values['mod_' + m.id] = chosen.has(m.id)));
+  sheet({
+    title: t ? '✏️ Reise ändern' : copyFrom ? '🔁 Wie letztes Mal' : '🧳 Neue Reise',
+    fields: [
+      { k: 'name', label: 'Wohin?', req: true, ph: 'z. B. Ostsee, Heimat, Hamburg-Marathon' },
+      [{ k: 'start_date', label: 'Los geht’s am', type: 'date' }, { k: 'end_date', label: 'Zurück am', type: 'date' }],
+      { k: 'who', label: 'Wer fährt?', type: 'select', options: Object.entries(WHO) },
+      ...(mods.length ? pairs : []),
+    ],
+    values, saveLabel: t ? 'Speichern' : 'Liste packen',
+    onSave: async v => {
+      const modules = mods.filter(m => v['mod_' + m.id]).map(m => m.id);
+      const row = { name: v.name, who: v.who, start_date: v.start_date || null, end_date: v.end_date || v.start_date || null, modules };
+      if (t) { await db.update('trips', t.id, row); await syncTrip({ ...t, ...row }); return toast('Reise aktualisiert 🧳'); }
+      const [nt] = await db.insert('trips', { ...row, created_by: S.me });
+      const items = buildTripItems(nt, modules, S.pack_items);
+      if (items.length) await db.insert('trip_items', items.map(i => ({ ...i, trip_id: nt.id })));
+      packView = { kind: 'trip', id: nt.id }; packFilter = 'all';
+      toast(`🧳 ${items.length} Sachen auf der Liste – ab in den Koffer!`);
+    },
+    onDelete: t ? () => db.remove('trips', t.id) : null, delConfirm: 'Reise samt Packliste löschen?',
+  });
+}
+// Nach Änderung (Bausteine, Dauer, wer fährt): Baustein-Einträge abgleichen, Gepacktes und „nur diesmal“ bleiben
+async function syncTrip(t) {
+  const want = buildTripItems(t, t.modules, S.pack_items), key = i => i.name.toLowerCase() + '|' + i.owner;
+  const have = tripItems(t.id).filter(i => i.module_id);
+  const wantKeys = new Map(want.map(i => [key(i), i])), haveKeys = new Set(have.map(key));
+  for (const h of have) {
+    const w = wantKeys.get(key(h));
+    if (!w && !h.packed) await db.remove('trip_items', h.id);
+    else if (w && !h.packed && w.qty !== h.qty) await db.update('trip_items', h.id, { qty: w.qty });
+  }
+  const add = want.filter(w => !haveKeys.has(key(w)) && !tripItems(t.id).some(i => key(i) === key(w)));
+  if (add.length) await db.insert('trip_items', add.map(i => ({ ...i, trip_id: t.id })));
+}
+function packItemSheet(i) {
+  sheet({
+    title: 'Sache im Baustein',
+    fields: [{ k: 'name', label: 'Was?', req: true },
+      [{ k: 'owner', label: 'Für wen?', type: 'select', options: Object.entries(PACK_OWNERS) }, { k: 'cat', label: 'Kategorie', type: 'select', options: PACK_CATS.map(c => [c, c]) }],
+      [{ k: 'qty', label: 'Menge', type: 'number' }, { k: 'per_night', label: 'pro Nacht (+1)', type: 'checkbox' }]],
+    values: i,
+    onSave: v => db.update('pack_items', i.id, { ...v, qty: Math.max(1, Math.round(v.qty) || 1) }),
+    onDelete: () => db.remove('pack_items', i.id), delConfirm: '',
+  });
+}
+function tripItemSheet(i, t) {
+  sheet({
+    title: 'Sache bearbeiten',
+    fields: [{ k: 'name', label: 'Was?', req: true },
+      [{ k: 'qty', label: 'Menge', type: 'number' }, { k: 'cat', label: 'Kategorie', type: 'select', options: PACK_CATS.map(c => [c, c]) }],
+      ...(t.who === 'b' ? [{ k: 'owner', label: 'Für wen?', type: 'select', options: Object.entries(OWNER) }] : [])],
+    values: i,
+    onSave: v => db.update('trip_items', i.id, { ...v, qty: Math.max(1, Math.round(v.qty) || 1) }),
+    onDelete: () => db.remove('trip_items', i.id), delConfirm: '',
+  });
+}
+function moduleSheet(m = null) {
+  sheet({
+    title: m ? 'Baustein bearbeiten' : 'Neuer Baustein',
+    fields: [[{ k: 'emoji', label: 'Emoji', max: 4 }, { k: 'name', label: 'Name', req: true, ph: 'z. B. Camping' }]],
+    values: m || { emoji: '🎒' }, saveLabel: m ? 'Speichern' : 'Anlegen',
+    onSave: async v => {
+      if (m) return db.update('pack_modules', m.id, v);
+      const [nm] = await db.insert('pack_modules', { ...v, sort: S.pack_modules.length });
+      packView = { kind: 'module', id: nm.id };
+    },
+    onDelete: m ? () => db.remove('pack_modules', m.id) : null, delConfirm: 'Baustein mit allen Sachen löschen? Bestehende Reiselisten bleiben.',
+  });
+}
+async function seedPack() {
+  if (S.pack_modules.length) return;
+  for (const [i, [emoji, name, items]] of PACK_SEED.entries()) {
+    const [m] = await db.insert('pack_modules', { emoji, name, sort: i });
+    await db.insert('pack_items', items.map(x => ({ ...x, module_id: m.id })));
+  }
+  toast('🧳 Start-Bausteine sind da – passt sie gern an!');
+}
+async function togglePacked(i, el) {
+  const packed = !i.packed;
+  el?.classList.toggle('done', packed);
+  i.packed = packed; // gleich mitzählen, damit der Bonus nicht auf das Neuladen wartet
+  await db.update('trip_items', i.id, { packed, packed_by: packed ? S.me : null });
+  const t = S.trips.find(x => x.id === i.trip_id), all = tripItems(i.trip_id);
+  if (packed && t && !t.packed_at && all.length && all.every(x => x.packed)) {
+    t.packed_at = new Date().toISOString();
+    await db.update('trips', t.id, { packed_at: t.packed_at });
+    await db.insert('task_log', { task_name: `Fertig gepackt: ${t.name}`, points: 10, by_who: S.me, kind: 'bonus' });
+    if (el) crumbs(el);
+    toast(`🧳 Alles eingepackt für „${t.name}“! +10 🧀 – die Koffermaus schlägt zu`, DUR.important);
+  }
+}
+$('#pack').addEventListener('click', async e => {
+  const g = sel => e.target.closest(sel);
+  const trip = packView.kind === 'trip' ? S.trips.find(t => t.id === packView.id) : null;
+  let b;
+  if ((b = g('[data-pk-copy]'))) { e.stopPropagation(); return tripSheet(null, S.trips.find(t => t.id === b.dataset.pkCopy)); }
+  if ((b = g('[data-pk]'))) {
+    const a = b.dataset.pk;
+    if (a === 'back') { packView = { kind: 'list' }; renderPack(); return scrollTo({ top: 0 }); }
+    if (a === 'new-trip') return tripSheet();
+    if (a === 'new-mod') return moduleSheet();
+    if (a === 'seed') return act(seedPack);
+    if (a === 'edit-trip' && trip) return tripSheet(trip);
+    if (a === 'edit-mod') return moduleSheet(S.pack_modules.find(m => m.id === packView.id));
+    if (a === 'reviewed' && trip) return act(async () => { await db.update('trips', trip.id, { reviewed: true }); toast('Danke! Nächstes Mal packt sich’s noch mausiger 🐭'); });
+  }
+  if ((b = g('[data-pk-f]'))) { packFilter = b.dataset.pkF; return renderPack(); }
+  if ((b = g('[data-pk-trip]'))) { packView = { kind: 'trip', id: b.dataset.pkTrip }; packFilter = 'all'; renderPack(); return scrollTo({ top: 0 }); }
+  if ((b = g('[data-pk-mod]'))) { packView = { kind: 'module', id: b.dataset.pkMod }; renderPack(); return scrollTo({ top: 0 }); }
+  if ((b = g('[data-pk-pi]'))) return packItemSheet(S.pack_items.find(i => i.id === b.dataset.pkPi));
+  if ((b = g('[data-pk-edit]'))) return tripItemSheet(S.trip_items.find(i => i.id === b.dataset.pkEdit), trip);
+  if ((b = g('[data-pk-buy]'))) {
+    const i = S.trip_items.find(x => x.id === b.dataset.pkBuy);
+    return act(async () => { await db.insert('shopping_items', { name: i.name, aisle: guessAisle(i.name), source: `für: ${trip.name}`, created_by: S.me }); toast(`🛒 ${i.name} steht auf der Einkaufsliste`); });
+  }
+  if ((b = g('[data-pk-adopt]'))) {
+    const i = S.trip_items.find(x => x.id === b.dataset.pkAdopt), mods = modOrder();
+    if (!mods.length) return toast('Erst einen Baustein anlegen 🧳');
+    return sheet({
+      title: `„${esc(i.name)}“ dauerhaft merken`,
+      fields: [{ k: 'mod', label: 'In welchen Baustein?', type: 'select', options: mods.map(m => [m.id, `${m.emoji} ${m.name}`]) },
+        { k: 'owner', label: 'Für wen?', type: 'select', options: Object.entries(PACK_OWNERS) }],
+      values: { owner: i.owner === 'g' ? 'g' : 'e' }, saveLabel: 'Merken',
+      onSave: async v => {
+        await db.insert('pack_items', { module_id: v.mod, name: i.name, owner: v.owner, cat: i.cat, qty: i.qty });
+        await db.update('trip_items', i.id, { module_id: v.mod });
+        toast('Gemerkt – kommt nächstes Mal automatisch mit 🐾');
+      },
+    });
+  }
+  if ((b = g('[data-pk-item]'))) {
+    const i = S.trip_items.find(x => x.id === b.dataset.pkItem); if (i) act(() => togglePacked(i, b));
+  }
+});
+$('#pack').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, name = f.elements.name?.value.trim(); if (!name) return;
+  f.elements.name.value = '';
+  if (f.id === 'pk-add') {
+    const t = S.trips.find(x => x.id === packView.id);
+    const owner = t.who === 'b' ? f.elements.owner.value : t.who;
+    return act(() => db.insert('trip_items', { trip_id: t.id, name, owner, cat: guessPackCat(name), qty: 1 }));
+  }
+  if (f.id === 'pk-madd') return act(() => db.insert('pack_items', { module_id: packView.id, name, owner: f.elements.owner.value, cat: guessPackCat(name) }));
+  if (f.id === 'pk-review') {
+    const mod = $('#pack select[name=mod]')?.value; if (!mod) return toast('Erst einen Baustein anlegen 🧳');
+    return act(async () => { await db.insert('pack_items', { module_id: mod, name, owner: 'e', cat: guessPackCat(name) }); toast(`„${name}“ gemerkt – nächstes Mal ist’s dabei 🐾`); });
+  }
+});
+// von „Heute“ direkt in die Reise springen
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-trip-go]'); if (!b) return;
+  packView = { kind: 'trip', id: b.dataset.tripGo }; packFilter = 'all';
+  showView('mehr'); showMPane('packen'); renderPack();
+});
+
 /* ---------- Mauseloch-Reiter ---------- */
 function showMPane(m) {
   $$('#m-tabs .chip').forEach(x => x.classList.toggle('on', x.dataset.m === m));
@@ -1502,7 +1747,7 @@ function showView(v) {
 $('#tabs').onclick = e => { const b = e.target.closest('button'); if (b) showView(b.dataset.v); };
 
 /* ============ Los geht's ============ */
-const APP_VERSION = 'v14'; // gleich halten mit VERSION in sw.js
+const APP_VERSION = 'v15'; // gleich halten mit VERSION in sw.js
 $('.foot').textContent = `Die Milzmäuse ${APP_VERSION} · mausgezeichnet mit 🧀 gebaut`;
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Kommt eine neue Version, einmal automatisch neu laden, damit alte und neue Dateien nicht gemischt laufen
